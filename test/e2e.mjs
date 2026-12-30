@@ -312,6 +312,24 @@ try {
   await reloadPage()
   check('F5 时当前文件不在地址栏文件的目录下：根取当前文件所在目录', wentUp && openedOutside && (await text('.mdn-tb-path')) === 'other.md' && (await rootHref()) === fixturesRoot + 'outside\\', await state())
 
+  // 树的条目菜单：F5 后目录树从标签页记忆还原，没有重新读取目录；⋯ 与右键仍要能打开菜单，页内切到同目录的另一个文件后也一样
+  const entryMenu = async (name, how) => { // how：'more' = 行上的 ⋯，'context' = 右键；返回菜单项 id，没打开返回 '(no menu)'
+    const row = `[...document.querySelectorAll('.mdn-tree .mdn-node')].find(n => n.querySelector('.mdn-label')?.textContent === ${JSON.stringify(name)})`
+    await cdp.evaluate(how === 'more' ? `${row}.querySelector('.mdn-more').click()` : `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }))`)
+    const opened = await cdp.waitFor('!!document.querySelector(".mdn-menu")', 3000)
+    const ids = await cdp.evaluate('[...document.querySelectorAll(".mdn-menu .mdn-menu-item")].map(b => b.dataset.id)')
+    await cdp.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
+    await cdp.waitFor('!document.querySelector(".mdn-menu")', 5000)
+    return opened ? ids.join() : '(no menu)'
+  }
+  await open(siteUrl + 'a.md')
+  await reloadPage()
+  const menuAfterF5 = { more: await entryMenu('b.md', 'more'), context: await entryMenu('sub', 'context') }
+  check('F5 后 ⋯ 与右键仍能打开条目菜单', menuAfterF5.more === 'copy,rename,delete' && menuAfterF5.context === 'copy,rename,newfolder,delete', `⋯ b.md → ${menuAfterF5.more}；右键 sub → ${menuAfterF5.context}`)
+  const toSibling = await inPageTo('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]', null, '文档 B')
+  const menuAfterSwitch = { more: await entryMenu('a.md', 'more'), context: await entryMenu('sub', 'context') }
+  check('页内切到同目录的另一个文件后，⋯ 与右键仍能打开条目菜单', toSibling && menuAfterSwitch.more === 'copy,rename,delete' && menuAfterSwitch.context === 'copy,rename,newfolder,delete', `⋯ a.md → ${menuAfterSwitch.more}；右键 sub → ${menuAfterSwitch.context}`)
+
   // 9b. 大纲：点击条目高亮随之切换（末尾的标题滚不到顶边也选中）；滚动正文时高亮跟随
   log('--- outline')
   await open(siteUrl + 'toc/outline.md')
