@@ -85,13 +85,14 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     current,
     expanded: new Set(saved?.root === root ? saved.expanded : []),
     children: new Map(Object.entries(saved?.root === root ? saved.children : {})),
-    entries: new Map(), // url -> 条目（菜单用）
     cache: new Map(), textCache: new Map(), tab: 'folder', lastTab: 'folder', headings: [], article: null, scroller: null, searchId: 0,
     searchOpen: false,
     creatingIn: null, newName: '', // 新建文件夹：在该目录（根或子目录）的列表顶显示内联输入框；重绘时保留已输入的名字
     renaming: null, // 重命名：该条目的名字换成内联输入框
   }
   const persist = () => store?.save({ root: state.root, expanded: [...state.expanded], children: Object.fromEntries(state.children) })
+  // 条目只从已读取的目录列表里找：F5 后列表从标签页记忆还原，没有重新读取
+  const entryOf = (url) => state.children.get(parentOf(url))?.find((e) => e.url === url)
   let rendering = false
 
   // ---------- 目录读取 ----------
@@ -166,13 +167,11 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     tools.allfiles.classList.toggle('is-on', !!getSettings().showAllFiles)
     tools.newfolder.disabled = !canCreateFolder(state.root)
     tools.newfolder.title = t(tools.newfolder.disabled ? 'ui_new_folder_unsupported' : 'ui_new_folder')
-    for (const url of state.entries.keys()) if (!state.children.has(parentOf(url))) state.entries.delete(url) // 不在已加载目录里的条目（换根后）
   }
   async function load(url, { quiet = false } = {}) {
     try {
       const kids = await listDir(url)
       state.children.set(url, kids)
-      for (const e of kids) state.entries.set(e.url, e)
     } catch (e) {
       state.children.set(url, null)
       if (!quiet) showStatus(`${t('ui_list_failed')}${e?.message && e.message !== 'timeout' ? '：' + e.message : ''}`)
@@ -220,7 +219,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
 
   // ---------- 菜单：复制绝对路径 / 重命名 / 新建文件夹 / 删除（同 pi-web 的文件树菜单） ----------
   function openEntryMenu(url, anchor) {
-    const e = state.entries.get(url)
+    const e = entryOf(url)
     if (!e) return
     const items = [{ id: 'copy', label: t('ui_copy_path'), icon: icon('copy'), shortcut: 'C' }]
     if (canCreateFolder(state.root)) { // 没有磁盘写权限（http(s) 根目录）时只有复制路径
@@ -291,7 +290,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
 
   // ---------- 重命名：改名后列表缓存、展开状态、编辑稿、当前文件都跟着改；状态行可撤销 ----------
   function finishRename(target, submit) {
-    const url = state.renaming, oldName = state.entries.get(url)?.name || ''
+    const url = state.renaming, oldName = entryOf(url)?.name || ''
     const name = target.value.trim()
     state.renaming = null
     state.newName = ''
