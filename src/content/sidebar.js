@@ -370,7 +370,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
       const parts = dir.slice(state.root.length).split('/').filter(Boolean)
       let u = state.root
       for (const p of parts) {
-        u += encodeURIComponent(p) + '/'
+        u += p + '/' // 段已在目录 URL 里编码过：再编码一次就对不上目录树里的条目地址
         if (!state.expanded.has(u) || !state.children.has(u)) {
           state.expanded.add(u)
           if (!state.children.has(u)) await load(u)

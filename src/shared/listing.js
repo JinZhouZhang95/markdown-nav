@@ -50,9 +50,11 @@ export function parseChromiumListing(html, dirUrl) {
     const [name, url, isdir] = args
     if (typeof name !== 'string' || name === '.' || name === '..') continue
     const isDir = isdir === 1 || isdir === true
+    // url 与 name 不同时是 Edge 已编码的形式（中文、空格、% 等名字）：再编码一次会得到打不开的地址
+    const file = url === name ? name : decodeURIComponent(String(url))
     out.push({
       name,
-      url: dirUrl + encodeURIComponent(String(url ?? name)) + (isDir ? '/' : ''),
+      url: dirUrl + encodeURIComponent(file) + (isDir ? '/' : ''),
       isDir,
       size: Number(args[3]) || 0,
       mtime: Number(args[5]) || 0,
