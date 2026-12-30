@@ -151,6 +151,7 @@ try {
   const ok4 = await cdp.waitFor('document.querySelectorAll(".mdn-result").length >= 1', 15000)
   const res = await cdp.evaluate('[...document.querySelectorAll(".mdn-result")].map(a => a.getAttribute("href"))')
   check('全文搜索命中 b.md（含子目录扫描）', ok4 && res.length === 1 && res[0].endsWith('/b.md#mdn-q=needle-word-123'), JSON.stringify(res))
+  check('搜索摘要写明文件数与匹配数', (await text('.mdn-results-count')) === '1 个文件，共 2 处匹配', JSON.stringify(await text('.mdn-results-count')))
   check('搜索结果摘要高亮', (await count('.mdn-result-snip mark')) >= 1)
   check('有内容时显示 × 清空键', await cdp.evaluate('!document.querySelector(".mdn-search-clear").hidden'))
   await cdp.evaluate('window.__mdnProbe = 7; document.querySelector(".mdn-result").click()')
