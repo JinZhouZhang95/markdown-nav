@@ -1,0 +1,39 @@
+{
+  "name": "md-nav",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MD Nav - local Markdown reader with folder tree sidebar (Edge/Chrome MV3)",
+  "license": "MIT",
+  "author": "JinZhouZhang95",
+  "repository": { "type": "git", "url": "git+https://github.com/JinZhouZhang95/markdown-nav.git" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "e2e": "node test/e2e.mjs",
+    "real": "node test/real-fs.mjs"
+  },
+  "dependencies": {
+    "dompurify": "3.5.2",
+    "github-slugger": "2.0.0",
+    "highlight.js": "11.13.0",
+    "katex": "0.19.4",
+    "mammoth": "^1.12.0",
+    "markdown-it": "15.2.2",
+    "markdown-it-abbr": "2.0.2",
+    "markdown-it-deflist": "4.0.1",
+    "markdown-it-emoji": "3.1.1",
+    "markdown-it-footnote": "4.2.0",
+    "markdown-it-ins": "4.0.0",
+    "markdown-it-mark": "4.0.0",
+    "markdown-it-multimd-table": "4.2.3",
+    "markdown-it-sub": "2.0.0",
+    "markdown-it-sup": "2.0.0",
+    "markdown-it-task-lists": "2.1.1",
+    "mermaid": "13.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,473 @@
+// 端到端：启动 headless Edge 加载 ext/，用本地 HTTP 站点（text/plain + Chromium 风格目录列表）验证渲染、侧栏、页内切换、搜索、目录页；再做 file:// 验证
+import { createServer } from 'node:http'
+import { readFileSync, statSync, readdirSync, existsSync } from 'node:fs'
+import { join, resolve, extname } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { launch, connect, sleep } from './cdp.mjs'
+import { encodeEditedText, detectIndentUnit, editableText } from '../src/shared/text-edit.js'
+
+const root = resolve(import.meta.dirname, '..')
+const ext = join(root, 'ext')
+const site = join(root, 'test/fixtures/site')
+const log = (...a) => console.log('[e2e]', ...a)
+let pass = 0, fail = 0
+const check = (name, ok, info = '') => { (ok ? pass++ : fail++); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? '  ' + info : ''}`) }
+
+// ---------- 测试站点 ----------
+const listing = (dirPath) => {
+  const rows = readdirSync(dirPath, { withFileTypes: true }).filter((d) => d.name !== 'plain.html').map((d) => {
+    const st = statSync(join(dirPath, d.name))
+    const isdir = d.isDirectory() ? 1 : 0
+    return `addRow(${JSON.stringify(d.name)},${JSON.stringify(d.name)},${isdir},${isdir ? 0 : st.size},"${st.size} B",${Math.floor(st.mtimeMs / 1000)},"x")`
+  }).join('\n')
+  return `<html><head><meta charset="utf-8"></head><body><h1>Index of</h1><table id="tbody"></table><script>function addRow(name, url, isdir, size, size_string, date_modified, date_modified_string) {}</script><script>\n${rows}\n</script></body></html>`
+}
+let listingRequests = 0
+const server = createServer((req, res) => {
+  let p
+  try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { res.writeHead(400); return res.end('bad url: ' + req.url) }
+  if (p === '/') log('   request', req.url)
+  const abs = join(site, p)
+  if (!existsSync(abs)) { res.writeHead(404); return res.end('not found') }
+  if (statSync(abs).isDirectory()) {
+    if (!p.endsWith('/')) { res.writeHead(301, { Location: p + '/' }); return res.end() }
+    listingRequests++
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    return res.end(listing(abs))
+  }
+  res.writeHead(200, { 'Content-Type': extname(abs) === '.html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' })
+  res.end(readFileSync(abs))
+})
+await new Promise((r) => server.listen(0, '127.0.0.1', r))
+const base = `http://127.0.0.1:${server.address().port}`
+
+const page = await launch({ loadExtension: ext })
+let cdp
+try {
+  cdp = await connect(page.base)
+  const go = async (url) => { await cdp.navigate(url); return cdp.waitFor('!!document.getElementById("mdn")', 15000) }
+  const open = async (url) => { await go(url); await cdp.waitFor('document.querySelectorAll(".mdn-tree .mdn-node, .mdn-tree .mdn-tree-empty").length >= 1', 15000); await sleep(300) } // 等侧栏初始化
+  const text = (sel) => cdp.evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`)
+  const count = (sel) => cdp.evaluate(`document.querySelectorAll(${JSON.stringify(sel)}).length`)
+  const rootHref = () => cdp.evaluate('document.querySelector(".mdn-root-input")?.value')
+  const hasFile = (name) => cdp.waitFor(`[...document.querySelectorAll(".mdn-tree .mdn-node.is-file .mdn-label")].some(a => a.textContent === ${JSON.stringify(name)})`, 10000)
+  const clickLabel = (sel) => cdp.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true })()`)
+  // 页内切换：同一文档、地址栏更新（file:// 不允许 pushState，则只检查内容）、内容更新
+  const inPageTo = async (sel, expectPath, expectText) => {
+    await cdp.evaluate('window.__mdnProbe = (window.__mdnProbe || 0) + 1')
+    const probe = await cdp.evaluate('window.__mdnProbe')
+    await clickLabel(sel)
+    const cond = expectPath ? `location.pathname === ${JSON.stringify(expectPath)} && ` : ''
+    const ok = await cdp.waitFor(`${cond}(document.querySelector(".mdn-doc")?.textContent || "").includes(${JSON.stringify(expectText)})`, 15000)
+    return ok && (await cdp.evaluate('window.__mdnProbe')) === probe
+  }
+
+  // 1. 渲染 a.md
+  log('--- markdown page')
+  check('接管并渲染 a.md', await go(`${base}/a.md`))
+  await cdp.waitFor('document.querySelectorAll(".mdn-mermaid svg").length > 0 || document.querySelector(".mdn-mermaid-error")', 20000)
+  check('标题渲染', (await count('.mdn-doc h1')) === 1 && (await count('.mdn-doc h2')) === 1 && (await count('.mdn-doc h3')) === 1)
+  check('FrontMatter 元数据', /测试文档 A/.test(await text('.mdn-meta')) && /e2e/.test(await text('.mdn-meta')), await text('.mdn-meta'))
+  check('[[toc]] 替换为目录', (await count('.mdn-toc')) === 1 && !/\[\[toc\]\]/.test(await text('.mdn-doc')))
+  check('GitHub 告警转换', (await count('.mdn-alert-tip')) === 1 && /提示/.test(await text('.mdn-alert-title')))
+  check('裸 <title> 被转义且后文可见', /principle-<title>/.test(await text('.mdn-doc')) && (await count('.mdn-doc h3')) === 1)
+  check('任务列表复选框', (await count('.mdn-doc input.task-list-item-checkbox')) === 2)
+  check('表格', (await count('.mdn-doc table')) >= 1 && (await count('.mdn-table-wrap')) >= 1)
+  check('代码高亮', (await count('pre.mdn-code code.language-python .hljs-keyword')) > 0)
+  check('复制按钮', (await count('pre.mdn-code .mdn-copy')) === 1)
+  check('KaTeX 公式', (await count('.mdn-doc .katex')) >= 2, String(await count('.mdn-doc .katex')))
+  check('Mermaid 图', (await count('.mdn-mermaid svg')) === 1, String(await count('.mdn-mermaid svg')))
+  check('脚注', (await count('.mdn-doc .footnotes')) === 1)
+  check('emoji/高亮/插入/上下标', (await count('.mdn-doc mark')) >= 1 && (await count('.mdn-doc ins')) === 1 && (await count('.mdn-doc sub')) === 1 && (await count('.mdn-doc sup')) >= 1 && /😄/.test(await text('.mdn-doc p')))
+  check('定义列表/缩写', (await count('.mdn-doc dl')) === 1 && (await count('.mdn-doc abbr[title]')) === 1)
+  check('外链新标签打开', await cdp.evaluate(`document.querySelector('.mdn-doc a[href="https://example.com"]').target === '_blank'`))
+  check('正文相对链接转绝对地址（指向同目录 b.md）', (await count('.mdn-doc a[href$="/b.md"]')) === 1 && (await cdp.evaluate(`document.querySelector('.mdn-doc a[href$="/b.md"]').getAttribute('href')`)) === `${base}/b.md`)
+  check('文档标题来自 FrontMatter', (await cdp.evaluate('document.title')) === '测试文档 A')
+
+  // 2. 侧栏目录树
+  log('--- sidebar tree')
+  const ok2 = await cdp.waitFor('document.querySelectorAll(".mdn-tree .mdn-node").length >= 4', 10000)
+  const treeLabels = await cdp.evaluate('[...document.querySelectorAll(".mdn-tree .mdn-node.is-file > .mdn-row .mdn-label")].map(a => a.textContent)')
+  check('目录树列出同级 md/txt，过滤隐藏与无关文件', ok2 && JSON.stringify(treeLabels) === JSON.stringify(['a.md', 'b.md', 'notes.txt']), JSON.stringify(treeLabels))
+  check('当前文件高亮', (await text('.mdn-node.is-current .mdn-label')) === 'a.md')
+  check('文件夹排在前面', (await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node").dataset.url.endsWith("/sub/")')))
+  check('根目录栏显示当前文件所在目录', (await rootHref()) === `${base}/`)
+  check('搜索框默认隐藏', await cdp.evaluate('document.querySelector(".mdn-search-row").hidden'))
+  const subLabel = '.mdn-tree .mdn-node.is-dir > .mdn-row .mdn-label'
+  await clickLabel(subLabel)
+  check('单击文件夹 = 展开，不跳转', (await hasFile('c.md')) && (await cdp.evaluate('location.pathname')) === '/a.md')
+  await clickLabel(subLabel)
+  check('再次单击 = 收起', await cdp.waitFor(`!${'[...document.querySelectorAll(".mdn-tree .mdn-node.is-file .mdn-label")].some(a => a.textContent === "c.md")'}`, 10000))
+  await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node.is-dir .mdn-twisty").click()')
+  check('三角按钮展开子目录', await hasFile('c.md'))
+  check('大纲数量与标题一致', (await count('.mdn-outline a')) === 3, String(await count('.mdn-outline a')))
+  await cdp.evaluate('document.querySelector(\'.mdn-tab[data-tab="outline"]\').click()')
+  check('大纲面板可切换', await cdp.evaluate('!document.querySelector(\'[data-panel=outline]\').hidden'))
+  await cdp.evaluate('document.querySelector(\'.mdn-tab[data-tab="folder"]\').click()')
+
+  // 3. 页内切换：树中文件 / 正文链接 / 前进后退
+  log('--- in-page navigation')
+  check('点击树中子目录文件：页内切换（同一文档，地址栏更新）', await inPageTo('.mdn-tree .mdn-node.is-file .mdn-label[href$="/sub/c.md"]', '/sub/c.md', '子目录文档 C'))
+  check('切换后根目录不变', (await rootHref()) === `${base}/`)
+  check('切换后当前文件高亮 c.md', (await text('.mdn-node.is-current .mdn-label')) === 'c.md')
+  check('切换后文档标题更新', (await cdp.evaluate('document.title')) === 'c.md')
+  await cdp.evaluate('history.back()')
+  check('后退回到 a.md', await cdp.waitFor('location.pathname === "/a.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("标题一")', 15000))
+  check('正文里的 md 链接也页内打开', await inPageTo('.mdn-doc a[href$="/b.md"]', '/b.md', '文档 B'))
+  await cdp.evaluate('history.forward()')
+  await sleep(600)
+  check('前进不超出已推入的记录', (await cdp.evaluate('location.pathname')) === '/b.md')
+  await cdp.evaluate('history.back()')
+  check('后退回到 a.md（含 FrontMatter）', await cdp.waitFor('location.pathname === "/a.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("标题一")', 15000) && (await cdp.evaluate('document.title')) === '测试文档 A')
+  await cdp.evaluate('history.forward()')
+  check('前进到 b.md', await cdp.waitFor('location.pathname === "/b.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("文档 B")', 15000))
+  const reqBefore = listingRequests
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  await cdp.waitFor('location.pathname === "/a.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("标题一")', 15000)
+  await sleep(800)
+  check('切换文件不重新请求目录列表', listingRequests === reqBefore, `${reqBefore} -> ${listingRequests}`)
+  await cdp.evaluate('document.querySelector("[data-tool=refresh]").click()')
+  await sleep(800)
+  check('刷新根目录才重新请求', listingRequests > reqBefore, `${reqBefore} -> ${listingRequests}`)
+
+  // 4. 搜索按键（开关，仿 pi-web）+ 搜索
+  log('--- search key')
+  await clickLabel('[data-tool=search]')
+  check('点击搜索键：显示搜索框并聚焦', await cdp.evaluate('!document.querySelector(".mdn-search-row").hidden && document.activeElement === document.querySelector(".mdn-search")'))
+  await clickLabel('[data-tool=search]')
+  check('再点搜索键：关闭搜索框', await cdp.evaluate('document.querySelector(".mdn-search-row").hidden && !document.querySelector(\'[data-panel=folder]\').hidden'))
+  await cdp.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }))')
+  check('/ 键打开搜索框', await cdp.evaluate('!document.querySelector(".mdn-search-row").hidden && document.activeElement === document.querySelector(".mdn-search")'), `hidden=${await cdp.evaluate('document.querySelector(".mdn-search-row").hidden')} active=${await cdp.evaluate('document.activeElement?.className')}`)
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-search"); i.value = "needle-word-123"; i.dispatchEvent(new Event("input")) })()')
+  const ok4 = await cdp.waitFor('document.querySelectorAll(".mdn-result").length >= 1', 15000)
+  const res = await cdp.evaluate('[...document.querySelectorAll(".mdn-result")].map(a => a.getAttribute("href"))')
+  check('全文搜索命中 b.md（含子目录扫描）', ok4 && res.length === 1 && res[0].endsWith('/b.md#mdn-q=needle-word-123'), JSON.stringify(res))
+  check('搜索结果摘要高亮', (await count('.mdn-result-snip mark')) >= 1)
+  check('有内容时显示 × 清空键', await cdp.evaluate('!document.querySelector(".mdn-search-clear").hidden'))
+  await cdp.evaluate('window.__mdnProbe = 7; document.querySelector(".mdn-result").click()')
+  check('点击结果页内打开并高亮关键词', await cdp.waitFor('location.pathname === "/b.md" && document.querySelectorAll(".mdn-doc mark").length >= 2', 15000) && (await cdp.evaluate('window.__mdnProbe')) === 7)
+  check('Esc 清空并关闭搜索框，回到目录树', await cdp.evaluate('(() => { const i = document.querySelector(".mdn-search"); i.focus(); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return document.querySelector(".mdn-search-row").hidden && i.value === "" && !document.querySelector("[data-panel=folder]").hidden })()'))
+
+  // 5. 根目录规则：整页打开 = 文件所在目录；页内切换不换根（根外文件除外）；自选根目录
+  log('--- choose root')
+  await open(`${base}/a.md`)
+  await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-root-input"); i.focus(); i.value = ${JSON.stringify(`${base}/sub`)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })()`)
+  check('地址栏输入路径回车：切换根', (await cdp.waitFor(`document.querySelector(".mdn-root-input").value === ${JSON.stringify(`${base}/sub/`)}`, 10000)) && (await hasFile('c.md')))
+  await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-root-input"); i.focus(); i.value = "Z:/no/such/dir"; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })()`)
+  check('无效路径给出提示', await cdp.waitFor('!document.querySelector(".mdn-tree-status").hidden', 8000), await text('.mdn-tree-status'))
+  await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-root-input"); i.focus(); i.value = "garbage///"; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })()`)
+  check('Esc 还原地址栏', (await rootHref()) === `${base}/sub/`)
+  check('已去除固定按键', await cdp.evaluate('!document.querySelector("[data-tool=pin]")'))
+  check('http 根目录下新建文件夹键禁用', await cdp.evaluate('document.querySelector("[data-tool=newfolder]").disabled'))
+  await cdp.evaluate('window.__mdnProbe = 5')
+  await clickLabel('.mdn-doc a[href$="/b.md"]')
+  check('页内打开根外文件 → 根重置为其所在目录（同一文档）', await cdp.waitFor(`(document.querySelector(".mdn-doc")?.textContent || "").includes("文档 B") && document.querySelector(".mdn-root-input").value === ${JSON.stringify(`${base}/`)}`, 15000) && (await cdp.evaluate('window.__mdnProbe')) === 5)
+  await open(`${base}/sub/c.md`) // 整页打开：标签页记忆的根（base/）虽包含该文件，仍按所在目录
+  check('整页打开子目录文件：根为其所在目录', (await rootHref()) === `${base}/sub/`, await rootHref())
+  await open(`${base}/a.md`)
+  check('整页打开根外文件：根为其所在目录', (await rootHref()) === `${base}/`)
+  await clickLabel('.mdn-node.is-dir[data-url$="/sub/"] .mdn-setroot')
+  check('把子目录设为根', (await cdp.waitFor(`document.querySelector(".mdn-root-input").value === ${JSON.stringify(`${base}/sub/`)}`, 10000)) && (await cdp.evaluate('document.querySelector("[data-tool=up]").disabled')) === false)
+  await cdp.evaluate('document.querySelector("[data-tool=up]").click()')
+  check('↑ 上级回到上一级', (await cdp.waitFor(`document.querySelector(".mdn-root-input").value === ${JSON.stringify(`${base}/`)}`, 10000)))
+
+  // 6. 目录索引页：双击打开、点文件页内切换、后退恢复
+  log('--- folder page')
+  await open(`${base}/a.md`)
+  await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node.is-dir .mdn-twisty").click()')
+  await hasFile('c.md')
+  await cdp.evaluate('window.__mdnProbe = 3')
+  await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node.is-dir > .mdn-row .mdn-label").dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, detail: 2}))')
+  check('双击文件夹页内打开目录索引页', await cdp.waitFor('location.pathname === "/sub/" && !!document.querySelector(".mdn-folder")', 15000) && (await cdp.evaluate('window.__mdnProbe')) === 3)
+  const folderRows = await cdp.evaluate('[...document.querySelectorAll(".mdn-folder a")].map(a => a.textContent)')
+  check('索引页含上级与 md 文件', JSON.stringify(folderRows) === JSON.stringify(['../', 'c.md']), JSON.stringify(folderRows))
+  check('索引页保持原根目录', (await rootHref()) === `${base}/`)
+  await clickLabel('.mdn-folder a.mdn-fname[href$="/c.md"]')
+  check('索引页点文件页内打开', await cdp.waitFor('location.pathname === "/sub/c.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("子目录文档 C")', 15000) && (await cdp.evaluate('window.__mdnProbe')) === 3)
+  await cdp.evaluate('history.back()')
+  check('后退恢复目录索引页', await cdp.waitFor('location.pathname === "/sub/" && !!document.querySelector(".mdn-folder")', 15000))
+  await cdp.navigate(`${base}/sub/`)
+  check('直接打开目录 URL：渲染索引页，根为该目录，标题栏路径为目录名', (await cdp.waitFor('!!document.querySelector(".mdn-folder")', 15000)) && (await rootHref()) === `${base}/sub/` && (await text('.mdn-tb-path')) === 'sub' && /目录 · 1/.test(await text('.mdn-tb-meta')), `folder=${await count('.mdn-folder')} root=${await rootHref()} path=${await text('.mdn-tb-path')} meta=${await text('.mdn-tb-meta')}`)
+
+  // 7. 标题栏（仿 pi-web）与设置
+  log('--- titlebar / settings')
+  await open(`${base}/a.md`)
+  check('标题栏：相对根目录的路径 + 元信息', (await text('.mdn-tb-path')) === 'a.md' && /^markdown · \d+ 行 · \d+(\.\d+)? (B|kB)$/.test(await text('.mdn-tb-meta')), `${await text('.mdn-tb-path')} | ${await text('.mdn-tb-meta')}`)
+  check('标题栏路径悬停为完整路径', (await cdp.evaluate('document.querySelector(".mdn-tb-path").title')) === `${base}/a.md`)
+  check('模式开关默认「渲染」，自动刷新点亮', await cdp.evaluate('document.querySelector(\'.mdn-mode[data-mode="render"]\').classList.contains("is-on") && document.querySelector(".mdn-live").title.includes("开启")'))
+  await cdp.evaluate('document.querySelector(\'.mdn-mode[data-mode="source"]\').click()')
+  check('标题栏「源码」切换', await cdp.waitFor('!!document.querySelector(".mdn-raw") && document.querySelector(\'.mdn-mode[data-mode="source"]\').classList.contains("is-on")', 10000))
+  await cdp.evaluate('document.querySelector(\'.mdn-mode[data-mode="render"]\').click()')
+  check('切回「渲染」', await cdp.waitFor('!document.querySelector(".mdn-raw") && document.querySelector(".mdn-doc h1") && document.querySelector(\'.mdn-mode[data-mode="render"]\').classList.contains("is-on")', 10000))
+  await cdp.evaluate('document.querySelector(\'[data-act="wrap"]\').click()')
+  check('标题栏代码换行开关', await cdp.waitFor('document.getElementById("mdn").classList.contains("mdn-wrap-code") && document.querySelector(\'[data-act="wrap"]\').classList.contains("is-on")', 10000))
+  await cdp.evaluate('document.querySelector(\'[data-act="wrap"]\').click()')
+  await cdp.waitFor('!document.getElementById("mdn").classList.contains("mdn-wrap-code")', 10000)
+  await cdp.evaluate('document.querySelector(\'[data-act="outline"]\').click()')
+  check('标题栏大纲键切到大纲面板', await cdp.evaluate('!document.querySelector(\'[data-panel=outline]\').hidden'))
+  await cdp.evaluate('document.querySelector(\'.mdn-tab[data-tab="folder"]\').click()')
+  const theme0 = await cdp.evaluate('document.documentElement.dataset.theme')
+  await cdp.evaluate('document.querySelector(\'[data-act="theme"]\').click()')
+  check('主题切换', await cdp.waitFor(`document.documentElement.dataset.theme !== ${JSON.stringify(theme0)}`, 10000))
+  await cdp.evaluate('document.querySelector(\'[data-act="sidebar"]\').click()')
+  check('隐藏侧栏（标题栏仍可见）', await cdp.waitFor('document.getElementById("mdn").classList.contains("mdn-no-side") && !!document.querySelector(".mdn-titlebar")', 10000))
+  await cdp.evaluate('document.querySelector(\'[data-act="sidebar"]\').click()')
+  await cdp.waitFor('!document.getElementById("mdn").classList.contains("mdn-no-side")', 10000)
+  check('右下角悬浮按钮条已取消', (await count('.mdn-bar')) === 0)
+
+  // 8. 眼睛显示全部文件 + 非 Markdown 文件的页内预览（同 pi-web）
+  log('--- all files / previews')
+  await open(`${base}/a.md`)
+  check('默认目录树只列 Markdown/txt', !(await cdp.evaluate('[...document.querySelectorAll(".mdn-tree .mdn-label")].some(a => /\.(py|html|png|pdf|bin|dat)$/.test(a.textContent))')))
+  await clickLabel('[data-tool=allfiles]')
+  check('眼睛：目录树显示非 Markdown 文件', (await hasFile('code.py')) && (await hasFile('data.bin')) && (await count('[data-tool=allfiles].is-on')) === 1)
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/code.py"]')
+  check('点击 .py：页内源码视图（高亮）', await cdp.waitFor('location.pathname === "/code.py" && !!document.querySelector(".mdn-src code .hljs-keyword")', 15000) && (await text('.mdn-tb-path')) === 'code.py' && /^python · \d+ 行/.test(await text('.mdn-tb-meta')), `${await text('.mdn-tb-path')} | ${await text('.mdn-tb-meta')}`)
+  check('源码视图无模式开关', await cdp.evaluate('document.querySelector(".mdn-modes").hidden'))
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/preview.html"]')
+  check('点击 .html：默认源码视图，带「预览|源码」开关', await cdp.waitFor('location.pathname === "/preview.html" && !!document.querySelector(".mdn-src")', 15000) && (await count('.mdn-mode')) === 2)
+  await cdp.evaluate('document.querySelector(\'.mdn-mode[data-mode="preview"]\').click()')
+  check('切到「预览」：沙箱 iframe', await cdp.waitFor('!!document.querySelector("iframe.mdn-frame[src$=\\"/preview.html\\"]")', 10000) && (await cdp.evaluate('document.querySelector("iframe.mdn-frame").getAttribute("sandbox")')) === 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads')
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/pic.png"]')
+  check('点击图片：页内显示 <img>，元信息带尺寸', await cdp.waitFor('location.pathname === "/pic.png" && document.querySelector(".mdn-media img")?.naturalWidth === 1', 15000) && /png · 1 × 1/.test(await text('.mdn-tb-meta')), await text('.mdn-tb-meta'))
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/doc.pdf"]')
+  check('点击 PDF：浏览器阅读器 iframe（不加沙箱）', await cdp.waitFor('location.pathname === "/doc.pdf" && !!document.querySelector("iframe.mdn-frame[src$=\\"/doc.pdf\\"]")', 15000) && (await cdp.evaluate('document.querySelector("iframe.mdn-frame").hasAttribute("sandbox")')) === false)
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/data.bin"]')
+  check('点击二进制：提示无法预览 + 打开链接', await cdp.waitFor('location.pathname === "/data.bin" && /二进制文件/.test(document.querySelector(".mdn-notice")?.textContent || "")', 15000) && (await cdp.evaluate('document.querySelector(".mdn-notice-link").getAttribute("href")')) === `${base}/data.bin`)
+  await clickLabel('[data-tool=allfiles]')
+  check('再点眼睛：非 Markdown 文件隐藏', await cdp.waitFor('[...document.querySelectorAll(".mdn-tree .mdn-label")].every(a => !/\.(py|html|png|pdf|bin|dat)$/.test(a.textContent))', 10000))
+
+  // 其他页面类型
+  log('--- other pages')
+  await cdp.navigate(`${base}/plain.html`)
+  await sleep(800)
+  check('普通 HTML 页不接管', !(await cdp.evaluate('!!document.getElementById("mdn")')) && (await text('h1')) === 'Plain HTML page')
+  check('.txt 当 Markdown 渲染', (await go(`${base}/notes.txt`)) && await cdp.waitFor('/粗体/.test(document.querySelector(".mdn-doc strong")?.textContent || "")', 10000))
+
+  // 9. file://（目录用隐藏 iframe 读取；页内切换用 hash 路由）
+  log('--- file://')
+  const siteUrl = pathToFileURL(site).href + '/'
+  await open(siteUrl + 'a.md')
+  await sleep(1500)
+  const treeState = await text('.mdn-tree')
+  check('file:// md 渲染', (await count('.mdn-doc h3')) === 1)
+  check('file:// 目录树读取', /a\.md/.test(treeState) && /b\.md/.test(treeState), treeState.replace(/\s+/g, ' ').slice(0, 80))
+  check('file:// 根目录栏显示 Windows 路径', /^[a-zA-Z]:\\/.test(await rootHref()), await rootHref())
+  check('file:// 树中文件链接带 href', await cdp.evaluate('[...document.querySelectorAll(".mdn-tree .mdn-node.is-file .mdn-label")].every(a => (a.getAttribute("href") || "").startsWith(' + JSON.stringify(siteUrl) + '))'))
+  check('file:// 标题栏路径为文件名', (await text('.mdn-tb-path')) === 'a.md' && /^[a-zA-Z]:\\/.test(await cdp.evaluate('document.querySelector(".mdn-tb-path").title')), await cdp.evaluate('document.querySelector(".mdn-tb-path").title'))
+  const sitePath = decodeURIComponent(new URL(siteUrl).pathname)
+  check('file:// 页内切换：路径不变，hash 路由记录当前文件', await inPageTo('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]', null, '文档 B') && (await cdp.evaluate('document.title')) === 'b.md' && (await cdp.evaluate('location.pathname')) === sitePath + 'a.md' && (await cdp.evaluate('location.hash')) === '#mdn=' + siteUrl + 'b.md' && (await text('.mdn-tb-path')) === 'b.md', `${await cdp.evaluate('location.pathname')}${await cdp.evaluate('location.hash')}`)
+  check('file:// 切换后当前文件高亮更新', await cdp.waitFor('document.querySelector(".mdn-node.is-current .mdn-label")?.textContent === "b.md"', 10000))
+  check('file:// 再点 a.md 页内切回', await inPageTo('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]', null, '标题一') && (await cdp.evaluate('document.title')) === '测试文档 A')
+  await cdp.evaluate('history.back()')
+  check('file:// 后退回到 b.md（hash 历史）', await cdp.waitFor('(document.querySelector(".mdn-doc")?.textContent || "").includes("文档 B") && document.title === "b.md"', 10000))
+  await cdp.evaluate('history.forward()')
+  check('file:// 前进回到 a.md', await cdp.waitFor('(document.querySelector(".mdn-doc")?.textContent || "").includes("标题一") && document.title === "测试文档 A"', 10000))
+  await cdp.evaluate('document.querySelector(".mdn-outline a")?.click()')
+  check('file:// 大纲锁点：hash 路由保留并附带标题 id', await cdp.waitFor('location.hash.startsWith(' + JSON.stringify('#mdn=' + siteUrl + 'a.md#') + ') && !!document.querySelector(".mdn-outline a.is-active")', 10000), await cdp.evaluate('location.hash'))
+  await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node.is-dir .mdn-twisty").click()')
+  await hasFile('c.md')
+  await cdp.evaluate('window.__mdnProbe = 9; document.querySelector(".mdn-tree .mdn-node.is-dir > .mdn-row .mdn-label").dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, detail: 2}))')
+  check('file:// 双击文件夹页内打开目录页', await cdp.waitFor('!!document.querySelector(".mdn-folder")', 15000) && (await cdp.evaluate('window.__mdnProbe')) === 9 && (await cdp.evaluate('document.title')) === 'sub')
+  await clickLabel('.mdn-folder a.mdn-fname[href$="/c.md"]')
+  check('file:// 目录页点文件页内打开', await cdp.waitFor('(document.querySelector(".mdn-doc")?.textContent || "").includes("子目录文档 C")', 15000))
+  const winRoot = decodeURIComponent(new URL(siteUrl).pathname).replace(/^\//, '').replace(/\//g, '\\')
+  check('file:// 目录页保持 file 根', (await rootHref()) === winRoot, await rootHref())
+  await cdp.navigate('about:blank')
+  await go(siteUrl + 'a.md#mdn=' + siteUrl + 'sub/c.md')
+  await cdp.waitFor('!!document.querySelector(".mdn-tree .mdn-node")', 15000)
+  check('file:// 刷新带 hash 路由的地址：还原当前文件，根为其所在目录', (await cdp.evaluate('document.title')) === 'c.md' && (await text('.mdn-tb-path')) === 'c.md' && (await rootHref()) === winRoot.slice(0, -'site\\'.length) + 'site\\sub\\', `${await cdp.evaluate('document.title')} | ${await text('.mdn-tb-path')} | ${await rootHref()}`)
+
+  // 9b. 大纲：点击条目高亮随之切换（末尾的标题滚不到顶边也选中）；滚动正文时高亮跟随
+  log('--- outline')
+  await open(siteUrl + 'toc/outline.md')
+  await cdp.waitFor('document.querySelectorAll(".mdn-outline a").length === 4', 10000)
+  await cdp.evaluate('document.querySelector(\'.mdn-tab[data-tab="outline"]\').click()')
+  const tocA = (text) => `[...document.querySelectorAll('.mdn-outline a')].find(a => a.textContent === ${JSON.stringify(text)})`
+  const tocH = (text) => `[...document.querySelectorAll('.mdn-doc h1,.mdn-doc h2,.mdn-doc h3,.mdn-doc h4')].find(h => h.textContent.replace(/^#/, '').trim() === ${JSON.stringify(text)})`
+  const activeToc = () => cdp.evaluate('document.querySelector(".mdn-outline a.is-active")?.textContent || ""')
+  const mainTop = 'document.querySelector(".mdn-main").getBoundingClientRect().top'
+  const headingOffset = (text) => cdp.evaluate(`${tocH(text)}.getBoundingClientRect().top - ${mainTop}`) // 标题顶边距正文区顶边的像素
+  const putHeading = (text, offset) => cdp.evaluate(`(() => { const m = document.querySelector('.mdn-main'); m.scrollTop += ${tocH(text)}.getBoundingClientRect().top - ${mainTop} - ${offset} })()`)
+  check('大纲：打开时高亮第一个标题', (await activeToc()) === '一', await activeToc())
+  await cdp.evaluate(`${tocA('二')}.click()`)
+  await sleep(250)
+  check('点击条目：高亮切到该条目，标题滚到正文区顶边', (await activeToc()) === '二' && Math.abs(await headingOffset('二')) < 1, `${await activeToc()} offset=${await headingOffset('二')}`)
+  await putHeading('三', 2)
+  await sleep(250)
+  check('滚动正文：滚到顶边的标题成为当前节', (await activeToc()) === '三', await activeToc())
+  await putHeading('三', 40)
+  await sleep(250)
+  check('往回滚：上一节成为当前节', (await activeToc()) === '二', await activeToc())
+  await cdp.evaluate('document.querySelector(".mdn-main").scrollTop = 0')
+  await sleep(250)
+  check('滚到顶部：高亮第一节', (await activeToc()) === '一', await activeToc())
+  await cdp.evaluate(`${tocA('四')}.click()`)
+  await sleep(250)
+  check('点击末尾的标题（滚不到顶边）：仍高亮该条目', (await activeToc()) === '四' && (await cdp.evaluate('(() => { const m = document.querySelector(".mdn-main"); return m.scrollTop + m.clientHeight >= m.scrollHeight - 1 })()')) && (await headingOffset('四')) > 16, `${await activeToc()} offset=${await headingOffset('四')}`)
+  await cdp.evaluate('document.querySelector(".mdn-main").scrollTop -= 300')
+  await sleep(250)
+  check('之后再滚动：高亮改回按位置计算', (await activeToc()) === '三', await activeToc())
+
+  // 10. 扩展页
+  log('--- extension pages')
+  const sw = (await (await fetch(`${page.base}/json/list`)).json()).find((t) => t.type === 'service_worker' && t.url.endsWith('/dist/background.js'))
+  const extId = sw ? new URL(sw.url).host : null
+  check('后台 Service Worker 已注册', !!extId, extId || '')
+  if (extId) {
+    await cdp.navigate(`chrome-extension://${extId}/options/options.html`)
+    check('选项页加载并生成表单', await cdp.waitFor('document.querySelectorAll(".mdn-set-row").length > 20', 10000), String(await count('.mdn-set-row')))
+    await cdp.navigate(`chrome-extension://${extId}/viewer/viewer.html`)
+    check('查看器页加载（拖放提示）', await cdp.waitFor('!!document.querySelector(".mdn-drop-hint")', 10000))
+  }
+
+  // 11. 新建文件夹（file://；选择目录对话框用桩替换，在内容脚本的隔离世界里注入）
+  log('--- new folder')
+  await open(siteUrl + 'a.md')
+  const stub = `(() => { const made = []; const h = { name: 'site', kind: 'directory', made, queryPermission: async () => 'granted', requestPermission: async () => 'granted', getDirectoryHandle: async (n, o) => { if (o && o.create) made.push(n); return { name: n, getDirectoryHandle: h.getDirectoryHandle } } }; globalThis.__mdnFakeHandle = h; globalThis.showDirectoryPicker = async () => h; return typeof globalThis.showDirectoryPicker })()`
+  check('隔离世界可注入桩', (await cdp.evaluateInIsolated(extId, stub)) === 'function')
+  check('本地根目录下新建文件夹键可用', !(await cdp.evaluate('document.querySelector("[data-tool=newfolder]").disabled')))
+  await clickLabel('[data-tool=newfolder]')
+  check('点击后树顶出现内联输入框并聚焦', await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input") && document.activeElement === document.querySelector(".mdn-newfolder-input")', 8000))
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "新建 folder"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
+  check('回车后在根目录下创建（名称正确）', await cdp.waitFor('document.querySelector(".mdn-newfolder-input") === null', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnFakeHandle.made')) === JSON.stringify(['新建 folder']))
+  await clickLabel('[data-tool=newfolder]')
+  await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input")', 8000)
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "cancel-me"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) })()')
+  check('Esc 取消，不创建', await cdp.waitFor('document.querySelector(".mdn-newfolder-input") === null', 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnFakeHandle.made.length')) === 1)
+  await clickLabel('[data-tool=newfolder]')
+  await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input")', 8000)
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "a/b"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
+  check('非法名称给出提示，不创建', await cdp.waitFor('!document.querySelector(".mdn-tree-status").hidden && /无效/.test(document.querySelector(".mdn-tree-status").textContent)', 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnFakeHandle.made.length')) === 1)
+
+  // 12. 就地编辑（file://；沿用上面的目录句柄桩，桩里的文件字节与磁盘一致；确认对话框用 CDP 接受）
+  log('--- edit')
+  const aMd = readFileSync(join(site, 'a.md'))
+  const aText = editableText(aMd.toString('utf8'))
+  const unit = detectIndentUnit(aText)
+  // 点了会弹 confirm 的动作：不等它返回，先接受对话框
+  const acceptDialog = async (expr) => {
+    const p = cdp.evaluate(expr)
+    const opened = await cdp.waitForEvent('Page.javascriptDialogOpening', 8000)
+    await cdp.send('Page.handleJavaScriptDialog', { accept: true })
+    await p
+    return !!opened
+  }
+  await cdp.evaluateInIsolated(extId, `(() => { const h = globalThis.__mdnFakeHandle
+    const st = { writes: [], conflict: false, fail: false, bytes: Uint8Array.from(atob(${JSON.stringify(aMd.toString('base64'))}), (c) => c.charCodeAt(0)) }
+    const dec = (d) => (typeof d === 'string' ? d : new TextDecoder('utf-8', { ignoreBOM: true }).decode(d))
+    const file = (name) => ({ name, kind: 'file', getFile: async () => new File([st.conflict ? st.bytes.buffer.slice(0, st.bytes.length - 1) : st.bytes], name),
+      createWritable: async () => { if (st.fail) throw new Error('EACCES: permission denied'); let buf = ''; return { write: async (d) => { buf += dec(d) }, close: async () => { st.writes.push(buf) }, abort: async () => {} } } })
+    h.getFileHandle = async (n) => file(n)
+    h.getDirectoryHandle = async (n) => ({ name: n, getFileHandle: async (f) => file(n + '/' + f) })
+    globalThis.__mdnEditStub = st; return 'ok' })()`)
+  const editor = 'document.querySelector("textarea.mdn-editor")'
+  const edit = async (text) => {
+    await clickLabel('[data-act=edit]')
+    await cdp.waitFor(`!!${editor}`, 8000)
+    if (text != null) await cdp.evaluate(`(() => { const ta = ${editor}; ta.value = ${JSON.stringify(text)}; ta.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+  }
+  const typeEditor = (extra) => cdp.evaluate(`(() => { const ta = ${editor}; ta.value += ${JSON.stringify(extra)}; ta.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+  check('文本文件显示编辑键且可用', await cdp.evaluate('!document.querySelector("[data-act=edit]").hidden && !document.querySelector("[data-act=edit]").disabled'))
+  await edit()
+  check('点编辑：编辑器出现并聚焦，标题栏换成「取消 | 保存」，编辑键隐藏', await cdp.evaluate(`${editor} === document.activeElement && !!document.querySelector('.mdn-mode[data-mode="cancel"]') && !!document.querySelector('.mdn-mode[data-mode="save"]') && document.querySelector('[data-act=edit]').hidden && !document.querySelector('.mdn-mode[data-mode="render"]')`))
+  check('编辑器文本为原文（LF、无 BOM）', (await cdp.evaluate(`${editor}.value`)) === aText)
+  await cdp.evaluate(`(() => { const ta = ${editor}; ta.setSelectionRange(0, 0); ta.focus(); ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })) })()`)
+  check('Tab 按文件缩进单位（2 空格）缩进首行', (await cdp.evaluate(`${editor}.value`)) === unit + aText, JSON.stringify((await cdp.evaluate(`${editor}.value`)).slice(0, 12)))
+  check('有未保存改动时保存高亮', await cdp.evaluate(`document.querySelector('.mdn-mode[data-mode="save"]').classList.contains('is-accent')`))
+  const edits = await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.writes')
+  check('未保存时不写盘', JSON.stringify(edits) === '[]')
+  await cdp.evaluate(`(() => { const ta = ${editor}; ta.setSelectionRange(ta.value.length, ta.value.length); ta.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })) })()`)
+  check('Ctrl+S 保存：写盘（沿用原文件换行）后结束编辑，回到渲染视图', await cdp.waitFor(`!${editor} && !!document.querySelector('.mdn-mode[data-mode="render"]') && !document.querySelector('[data-act=edit]').hidden`, 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.writes')) === JSON.stringify([new TextDecoder('utf-8', { ignoreBOM: true }).decode(encodeEditedText(unit + aText, new Uint8Array(aMd)))]) && (await cdp.evaluate('!!document.querySelector(".mdn-doc h1")')))
+  // 切走再切回，编辑稿仍在
+  await edit(aText + '\n草稿行\n')
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]')
+  await cdp.waitFor('(document.querySelector(".mdn-doc")?.textContent || "").includes("文档 B")', 10000)
+  check('切到其他文件：编辑器收起，渲染该文件', (await count('textarea.mdn-editor')) === 0 && !(await cdp.evaluate('document.querySelector("[data-act=edit]").hidden')))
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  check('切回原文件：编辑稿仍在并继续编辑', await cdp.waitFor(`!!${editor} && ${editor}.value === ${JSON.stringify(aText + '\n草稿行\n')}`, 10000))
+  // 磁盘上的文件变过：保存被拒并提示
+  await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.conflict = true')
+  await clickLabel('.mdn-mode[data-mode="save"]')
+  check('磁盘文件已修改：保存被拒，提示条给出「重新载入 | 复制文本」，保存禁用', await cdp.waitFor('!document.querySelector(".mdn-editor-notice").hidden && /磁盘上被修改/.test(document.querySelector(".mdn-editor-notice").textContent) && document.querySelector(".mdn-mode[data-mode=save]").disabled', 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.writes.length')) === 1)
+  await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.conflict = false')
+  await acceptDialog('document.querySelector(\'[data-edit-act="reload"]\').click()')
+  check('重新载入（接受放弃确认）：从磁盘现状重新开始，提示消失', await cdp.waitFor(`!!${editor} && ${editor}.value === ${JSON.stringify(aText)} && document.querySelector(".mdn-editor-notice").hidden && !document.querySelector('.mdn-mode[data-mode="save"]').disabled`, 10000))
+  // 保存失败
+  await typeEditor('x')
+  await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.fail = true')
+  await clickLabel('.mdn-mode[data-mode="save"]')
+  check('写入失败：提示保存失败，仍留在编辑中', await cdp.waitFor('!document.querySelector(".mdn-editor-notice").hidden && /保存失败/.test(document.querySelector(".mdn-editor-notice").textContent) && !!' + editor, 8000))
+  await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.fail = false')
+  await acceptDialog('document.querySelector(\'.mdn-mode[data-mode="cancel"]\').click()')
+  check('取消（接受放弃确认）：结束编辑，不写盘', await cdp.waitFor(`!${editor} && !!document.querySelector('.mdn-mode[data-mode="render"]')`, 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.writes.length')) === 1)
+  await edit()
+  await clickLabel('.mdn-mode[data-mode="cancel"]')
+  check('无改动时取消不弹确认', await cdp.waitFor(`!${editor}`, 8000))
+  await clickLabel('[data-tool=allfiles]')
+  await hasFile('pic.png')
+  check('非文本文件不显示编辑键', await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/pic.png"]') && await cdp.waitFor('!!document.querySelector(".mdn-media img")', 10000) && (await cdp.evaluate('document.querySelector("[data-act=edit]").hidden')))
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  await cdp.waitFor('!!document.querySelector(".mdn-doc h1")', 10000)
+  await clickLabel('[data-tool=allfiles]') // 恢复：不显示非 Markdown 文件
+
+  // 13. 右键菜单 / ⋯（同 pi-web 文件树）：复制绝对路径、重命名（可撤销）、在子文件夹新建、删除（菜单内确认）；眼睛显示隐藏项并变淡
+  log('--- tree menu')
+  await cdp.evaluateInIsolated(extId, `(() => { const h = globalThis.__mdnFakeHandle; const st = globalThis.__mdnEditStub
+    st.moved = []; st.removed = []
+    const mk = (path, isDir) => ({ name: path.split('/').pop(), kind: isDir ? 'directory' : 'file', queryPermission: async () => 'granted', requestPermission: async () => 'granted',
+      move: async (n) => { st.moved.push(path + ' -> ' + n) },
+      ...(isDir ? { getFileHandle: async (f) => mk(path + '/' + f, false), getDirectoryHandle: async (d, o) => { if (o && o.create) h.made.push(path + '/' + d); return mk(path + '/' + d, true) }, removeEntry: async (n) => { st.removed.push(path + '/' + n) } }
+                   : { getFile: async () => new File([st.bytes], path.split('/').pop()), createWritable: async () => { throw new Error('not needed') } }) })
+    const rootMk = mk('site', true)
+    h.move = rootMk.move; h.getFileHandle = rootMk.getFileHandle; h.getDirectoryHandle = rootMk.getDirectoryHandle; h.removeEntry = rootMk.removeEntry
+    return 'ok' })()`)
+  const node = (name) => `[...document.querySelectorAll('.mdn-tree .mdn-node')].find(n => n.querySelector('.mdn-label')?.textContent === ${JSON.stringify(name)})`
+  const contextMenu = (name) => cdp.evaluate(`(() => { const li = ${node(name)}; li.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 })); return true })()`)
+  const menuIds = () => cdp.evaluate('[...document.querySelectorAll(".mdn-menu .mdn-menu-item")].map(b => b.dataset.id)')
+  await contextMenu('notes.txt')
+  check('右键文件：菜单标题为条目名，列出 复制绝对路径 / 重命名 / 删除', await cdp.waitFor('!!document.querySelector(".mdn-menu")', 5000) && (await text('.mdn-menu-title')) === 'notes.txt' && JSON.stringify(await menuIds()) === JSON.stringify(['copy', 'rename', 'delete']), JSON.stringify(await menuIds()))
+  check('菜单项带快捷字母 C R D，删除为红色', (await cdp.evaluate('[...document.querySelectorAll(".mdn-menu-shortcut")].map(k => k.textContent).join("")')) === 'CRD' && (await count('.mdn-menu-item.is-danger')) === 1)
+  await cdp.evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
+  check('Esc 关闭菜单', await cdp.waitFor('!document.querySelector(".mdn-menu")', 5000))
+  await contextMenu('notes.txt'); await clickLabel('.mdn-menu-item[data-id="copy"]')
+  check('复制绝对路径：菜单关闭，状态行提示', await cdp.waitFor('!document.querySelector(".mdn-menu") && /已复制路径|复制失败/.test(document.querySelector(".mdn-tree-status").textContent)', 5000), await text('.mdn-tree-status'))
+  await cdp.evaluate(`(() => { ${node('sub')}.querySelector('.mdn-more').click() })()`)
+  check('⋯ 按钮：文件夹菜单含「新建文件夹」', await cdp.waitFor('!!document.querySelector(".mdn-menu")', 5000) && JSON.stringify(await menuIds()) === JSON.stringify(['copy', 'rename', 'newfolder', 'delete']))
+  await clickLabel('.mdn-menu-item[data-id="newfolder"]')
+  check('在子文件夹新建：文件夹展开，子项顶部出现输入框', await cdp.waitFor('!!document.querySelector(".mdn-node.is-dir.is-open .mdn-children .mdn-newfolder-input")', 8000))
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "inner"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
+  check('回车后在 sub 下创建（桩记录）', await cdp.waitFor('document.querySelector(".mdn-newfolder-input") === null', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnFakeHandle.made')) === JSON.stringify(['新建 folder', 'site/sub/inner']))
+  await contextMenu('notes.txt'); await clickLabel('.mdn-menu-item[data-id="rename"]')
+  check('重命名：行内输入框，选中不含扩展名的名字', await cdp.waitFor('!!document.querySelector(".mdn-rename") && document.activeElement === document.querySelector(".mdn-rename")', 5000) && (await cdp.evaluate('(() => { const i = document.querySelector(".mdn-rename"); return i.value === "notes.txt" && i.selectionStart === 0 && i.selectionEnd === 5 })()')), `active=${await cdp.evaluate('document.activeElement?.className')} val=${JSON.stringify(await cdp.evaluate('(() => { const i = document.querySelector(".mdn-rename"); return i ? [i.value, i.selectionStart, i.selectionEnd] : null })()'))}`)
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-rename"); i.value = "renamed.txt"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
+  check('回车后改名（桩记录 move），状态行提示并给「撤销」', await cdp.waitFor('document.querySelector(".mdn-rename") === null && !!document.querySelector(".mdn-status-undo")', 8000) && /已重命名为 renamed\.txt/.test(await text('.mdn-tree-status')) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt']))
+  await clickLabel('.mdn-status-undo')
+  check('撤销：改回原名', await cdp.waitFor('!document.querySelector(".mdn-status-undo")', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt', 'site/renamed.txt -> notes.txt']))
+  await contextMenu('b.md'); await clickLabel('.mdn-menu-item[data-id="delete"]')
+  check('删除：菜单内确认问答（红色「删除」+「取消」，说明无法撤销）', await cdp.waitFor('!!document.querySelector(".mdn-menu-question")', 5000) && (await text('.mdn-menu-question .mdn-menu-title')) === '删除 b.md？' && /无法撤销/.test(await text('.mdn-menu-question-text')) && (await count('.mdn-menu-question-confirm')) === 1)
+  await clickLabel('.mdn-menu-question-cancel')
+  check('取消：不删除', await cdp.waitFor('!document.querySelector(".mdn-menu")', 5000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.removed')) === '[]')
+  await contextMenu('b.md'); await clickLabel('.mdn-menu-item[data-id="delete"]'); await cdp.waitFor('!!document.querySelector(".mdn-menu-question-confirm")', 5000); await clickLabel('.mdn-menu-question-confirm')
+  check('确认后删除（桩记录 removeEntry），提示已删除', await cdp.waitFor('!document.querySelector(".mdn-menu") && /已删除 b\.md/.test(document.querySelector(".mdn-tree-status").textContent)', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.removed')) === JSON.stringify(['site/b.md']))
+  await contextMenu('b.md'); await cdp.waitFor('!!document.querySelector(".mdn-menu-item[data-id=delete]")', 5000)
+  await cdp.evaluate('document.querySelector(".mdn-menu-item[data-id=delete]").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))')
+  check('Shift+点「删除」跳过确认', await cdp.waitFor('!document.querySelector(".mdn-menu") && !document.querySelector(".mdn-menu-question")', 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.removed.length')) === 2)
+  await clickLabel('[data-tool=allfiles]'); await hasFile('.hidden.md')
+  check('眼睛：隐藏项显示并变淡，非 Markdown 文件不变淡', (await cdp.evaluate(`${node('.hidden.md')}.classList.contains('is-hidden') && getComputedStyle(${node('.hidden.md')}.querySelector('.mdn-label')).opacity`)) === '0.55' && (await cdp.evaluate(`${node('code.py')}.classList.contains('is-hidden')`)) === false)
+  check('隐藏项悬停提示原因', /隐藏文件/.test(await cdp.evaluate(`${node('.hidden.md')}.querySelector('.mdn-label').title`)))
+  await clickLabel('[data-tool=allfiles]')
+  check('眼睛关闭：隐藏项与非 Markdown 文件都不列', await cdp.waitFor(`!${node('.hidden.md')} && !${node('code.py')}`, 8000))
+  await cdp.navigate(`chrome-extension://${extId}/options/options.html`)
+  await cdp.waitFor('document.querySelectorAll(".mdn-set-row").length > 20', 10000)
+  check('选项页不再有「显示隐藏文件」（并入眼睛）', await cdp.evaluate('[...document.querySelectorAll(".mdn-set-row")].every(r => !/显示隐藏文件/.test(r.textContent))'))
+} catch (e) {
+  fail++
+  console.log('FAIL exception:', e.stack || e)
+} finally {
+  cdp?.close()
+  await page.close()
+  server.close()
+}
+console.log(`\n${pass} passed, ${fail} failed`)
+process.exit(fail ? 1 : 0)
