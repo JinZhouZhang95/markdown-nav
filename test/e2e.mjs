@@ -332,6 +332,18 @@ try {
   const toSibling = await inPageTo('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]', null, '文档 B')
   const menuAfterSwitch = { more: await entryMenu('a.md', 'more'), context: await entryMenu('sub', 'context') }
   check('页内切到同目录的另一个文件后，⋯ 与右键仍能打开条目菜单', toSibling && menuAfterSwitch.more === 'copy,rename,delete' && menuAfterSwitch.context === 'copy,rename,newfolder,delete', `⋯ a.md → ${menuAfterSwitch.more}；右键 sub → ${menuAfterSwitch.context}`)
+  // 地址带标题（大纲点击后地址栏写出的形式）：整页打开与 F5 都停在所指的标题，不回到顶部
+  const headingGap = () => cdp.evaluate(`(() => { const h = document.querySelector('.mdn-doc [id="三"]'); return h ? h.getBoundingClientRect().top - document.querySelector('.mdn-main').getBoundingClientRect().top : null })()`)
+  const settleAt = async () => { await cdp.waitFor('!!document.querySelector(".mdn-node.is-current")', 15000); await sleep(300) }
+  await cdp.navigate('about:blank') // 同一路径只改 # 不重新加载页面：先离开，才是整页打开
+  await go(siteUrl + 'a.md#mdn=' + siteUrl + 'toc/outline.md#' + encodeURIComponent('三'))
+  await settleAt()
+  const gapOpen = await headingGap()
+  check('打开带标题的地址：停在所指的标题，不回到顶部', gapOpen !== null && Math.abs(gapOpen) < 16, `offset=${gapOpen}`)
+  await reloadPage()
+  await settleAt()
+  const gapReload = await headingGap()
+  check('带标题的地址 F5 后：仍停在所指的标题', gapReload !== null && Math.abs(gapReload) < 16, `offset=${gapReload}`)
 
   // 9b. 大纲：点击条目高亮随之切换（末尾的标题滚不到顶边也选中）；滚动正文时高亮跟随
   log('--- outline')
