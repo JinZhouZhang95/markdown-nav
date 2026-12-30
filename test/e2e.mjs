@@ -289,25 +289,29 @@ try {
   const mainTop = 'document.querySelector(".mdn-main").getBoundingClientRect().top'
   const headingOffset = (text) => cdp.evaluate(`${tocH(text)}.getBoundingClientRect().top - ${mainTop}`) // 标题顶边距正文区顶边的像素
   const putHeading = (text, offset) => cdp.evaluate(`(() => { const m = document.querySelector('.mdn-main'); m.scrollTop += ${tocH(text)}.getBoundingClientRect().top - ${mainTop} - ${offset} })()`)
+  // 滚动高亮有 100ms 节流，机器负载高时固定等待不够：轮询到预期的高亮为止
+  const activeBecomes = (name) => cdp.waitFor(`document.querySelector('.mdn-outline a.is-active')?.textContent === ${JSON.stringify(name)}`, 3000)
+  // 点击后的第一次滚动处理仍按点击时锁定的标题：等点击引起的滚动停下来、节流的处理跑完，之后的滚动才按位置算
+  const settleScroll = async () => {
+    let last = -1
+    for (let i = 0; i < 40; i++) { const y = await cdp.evaluate('document.querySelector(".mdn-main").scrollTop'); if (y === last) break; last = y; await sleep(100) }
+    await sleep(350)
+  }
   check('大纲：打开时高亮第一个标题', (await activeToc()) === '一', await activeToc())
   await cdp.evaluate(`${tocA('二')}.click()`)
-  await sleep(250)
-  check('点击条目：高亮切到该条目，标题滚到正文区顶边', (await activeToc()) === '二' && Math.abs(await headingOffset('二')) < 1, `${await activeToc()} offset=${await headingOffset('二')}`)
+  check('点击条目：高亮切到该条目，标题滚到正文区顶边', (await activeBecomes('二')) && Math.abs(await headingOffset('二')) < 1, `${await activeToc()} offset=${await headingOffset('二')}`)
+  await settleScroll()
   await putHeading('三', 2)
-  await sleep(250)
-  check('滚动正文：滚到顶边的标题成为当前节', (await activeToc()) === '三', await activeToc())
+  check('滚动正文：滚到顶边的标题成为当前节', await activeBecomes('三'), await activeToc())
   await putHeading('三', 40)
-  await sleep(250)
-  check('往回滚：上一节成为当前节', (await activeToc()) === '二', await activeToc())
+  check('往回滚：上一节成为当前节', await activeBecomes('二'), await activeToc())
   await cdp.evaluate('document.querySelector(".mdn-main").scrollTop = 0')
-  await sleep(250)
-  check('滚到顶部：高亮第一节', (await activeToc()) === '一', await activeToc())
+  check('滚到顶部：高亮第一节', await activeBecomes('一'), await activeToc())
   await cdp.evaluate(`${tocA('四')}.click()`)
-  await sleep(250)
-  check('点击末尾的标题（滚不到顶边）：仍高亮该条目', (await activeToc()) === '四' && (await cdp.evaluate('(() => { const m = document.querySelector(".mdn-main"); return m.scrollTop + m.clientHeight >= m.scrollHeight - 1 })()')) && (await headingOffset('四')) > 16, `${await activeToc()} offset=${await headingOffset('四')}`)
+  check('点击末尾的标题（滚不到顶边）：仍高亮该条目', (await activeBecomes('四')) && (await cdp.evaluate('(() => { const m = document.querySelector(".mdn-main"); return m.scrollTop + m.clientHeight >= m.scrollHeight - 1 })()')) && (await headingOffset('四')) > 16, `${await activeToc()} offset=${await headingOffset('四')}`)
+  await settleScroll()
   await cdp.evaluate('document.querySelector(".mdn-main").scrollTop -= 300')
-  await sleep(250)
-  check('之后再滚动：高亮改回按位置计算', (await activeToc()) === '三', await activeToc())
+  check('之后再滚动：高亮改回按位置计算', await activeBecomes('三'), await activeToc())
 
   // 10. 扩展页
   log('--- extension pages')
