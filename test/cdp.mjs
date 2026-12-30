@@ -15,6 +15,8 @@ const withTimeout = (promise, ms, what) => new Promise((res, rej) => {
 })
 
 export async function launch({ port = Number(process.env.MDN_PORT) || 9333, headless = true, loadExtension, extraArgs = [] } = {}) {
+  // 调试端口已被别的浏览器占用时直接报错：否则 connect 会连到那个浏览器，两次运行互相搅乱
+  if (await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.ok, () => false)) throw new Error(`DevTools port ${port} is already in use`)
   const profileDir = mkdtempSync(join(tmpdir(), 'mdnav-profile-'))
   const args = [
     `--user-data-dir=${profileDir}`,
