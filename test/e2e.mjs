@@ -527,6 +527,41 @@ try {
   await cdp.navigate(`chrome-extension://${extId}/options/options.html`)
   await cdp.waitFor('document.querySelectorAll(".mdn-set-row").length > 20', 10000)
   check('选项页不再有「显示隐藏文件」（并入眼睛）', await cdp.evaluate('[...document.querySelectorAll(".mdn-set-row")].every(r => !/显示隐藏文件/.test(r.textContent))'))
+
+  // 14. 名字带中文、空格、%、&、' 的目录（file://）：Edge 的目录页对这些名字传入已编码的 url，条目地址只编码一次才读得到、展开得了；读不到时页内切换会整页跳走
+  log('--- file:// names')
+  const namesDir = join(root, 'test/fixtures/names')
+  const namesUrl = pathToFileURL(namesDir).href + '/'
+  const namesRoot = decodeURIComponent(new URL(namesUrl).pathname).replace(/^\//, '').replace(/\//g, '\\')
+  const namesPage = namesUrl + "it's.md"
+  const row = (name) => `[...document.querySelectorAll('.mdn-tree .mdn-node')].find(n => n.querySelector(':scope > .mdn-row > .mdn-label')?.textContent === ${JSON.stringify(name)})`
+  const hrefOf = (name) => cdp.evaluate(`${row(name)}?.querySelector('.mdn-label').getAttribute('href') || ''`)
+  // 点该行的名字：页内打开，正文出现期望文字，且仍是同一文档
+  const openInTree = async (name, text) => {
+    await cdp.evaluate('window.__mdnProbe = (window.__mdnProbe || 0) + 1')
+    const probe = await cdp.evaluate('window.__mdnProbe')
+    await cdp.evaluate(`(() => { ${row(name)}?.querySelector('.mdn-label').click() })()`)
+    return (await cdp.waitFor(`(document.querySelector(".mdn-doc")?.textContent || "").includes(${JSON.stringify(text)})`, 15000)) && (await cdp.evaluate('window.__mdnProbe')) === probe
+  }
+  await open(namesPage)
+  await cdp.waitFor('document.querySelectorAll(".mdn-tree .mdn-node").length === 5', 10000)
+  // 条目地址 = 目录地址 + encodeURIComponent(文件名)，目录再加 /
+  const wanted = ['目录 空格', '100%.md', "a&b.md", "it's.md", '笔记 说明.txt'].map((n) => [n, namesUrl + encodeURIComponent(n) + (n === '目录 空格' ? '/' : '')])
+  const hrefs = await cdp.evaluate('[...document.querySelectorAll(".mdn-tree .mdn-node > .mdn-row > .mdn-label")].map(a => [a.textContent, a.getAttribute("href")])')
+  check('file:// 特殊文件名：目录树列出五项，链接为编码一次的地址', hrefs.length === 5 && wanted.every(([n, h]) => hrefs.some(([n2, h2]) => n === n2 && h === h2)), JSON.stringify(hrefs.map(([n, h]) => [n, h.slice(namesUrl.length)])))
+  check("file:// 点「笔记 说明.txt」页内切换：同一文档，hash 路由为该文件的 file URL", await openInTree('笔记 说明.txt', '带空格的笔记文件') && (await cdp.evaluate('location.hash')) === '#mdn=' + pathToFileURL(join(namesDir, '笔记 说明.txt')).href, await cdp.evaluate('location.hash'))
+  check('file:// 点「100%.md」页内切换：同一文档，hash 路由为该文件的 file URL', await openInTree('100%.md', '带百分号的文档') && (await cdp.evaluate('location.hash')) === '#mdn=' + pathToFileURL(join(namesDir, '100%.md')).href, await cdp.evaluate('location.hash'))
+  await cdp.evaluate(`(() => { ${row('目录 空格')}?.querySelector('.mdn-label').click() })()`)
+  check('file:// 点「目录 空格」：展开并列出 b.md，链接为编码一次的地址', (await hasFile('b.md')) && (await hrefOf('b.md')) === namesUrl + encodeURIComponent('目录 空格') + '/b.md', await hrefOf('b.md'))
+  const statusShown = () => cdp.evaluate('(() => { const s = document.querySelector(".mdn-tree-status"); return s && !s.hidden ? s.textContent : "" })()')
+  // 页内切换最后才更新目录树的高亮：标题栏、状态行都等它出来再读，否则读到的还是上一个文件的
+  check('file:// 点「目录 空格/b.md」页内切换：同一文档，hash 路由为该文件的 file URL，标题栏路径为相对根目录，目录树高亮它且状态行无报错', await openInTree('b.md', '带空格的目录里的文档') && (await cdp.waitFor('document.querySelector(".mdn-node.is-current .mdn-label")?.textContent === "b.md"', 10000)) && (await cdp.evaluate('location.hash')) === '#mdn=' + pathToFileURL(join(namesDir, '目录 空格', 'b.md')).href && (await text('.mdn-tb-path')) === '目录 空格/b.md' && (await statusShown()) === '', `${await cdp.evaluate('location.hash')} 状态行=${await statusShown()}`)
+  // 收起当前文件所在目录再 F5：目录树不靠标签页记忆的展开状态，要靠当前文件重新展开到它
+  await cdp.evaluate(`(() => { ${row('目录 空格')}?.querySelector('.mdn-label').click() })()`)
+  await reloadPage()
+  const restored = 'document.querySelectorAll(".mdn-node.is-dir.is-open").length === 1 && document.querySelector(".mdn-node.is-current .mdn-label")?.textContent === "b.md" && document.title === "b.md" && document.querySelector(".mdn-tb-path")?.textContent === "目录 空格/b.md" && document.querySelector(".mdn-root-input")?.value === ' + JSON.stringify(namesRoot)
+  check('file:// 特殊文件名 F5：仍是同一文件，根为地址栏文件所在目录，收起的目录重新展开到它', await cdp.waitFor(restored, 10000), await state())
+  check('file:// 特殊文件名：全程留在 MD Nav，没有跳到「找不到文件」页', await cdp.evaluate(`!!document.getElementById("mdn") && location.href.split("#")[0] === ${JSON.stringify(namesPage)}`), await cdp.evaluate('location.href'))
 } catch (e) {
   fail++
   console.log('FAIL exception:', e.stack || e)

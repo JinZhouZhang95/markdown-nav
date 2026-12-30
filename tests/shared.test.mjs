@@ -37,6 +37,23 @@ addRow("..","..",1,0,"",0,"")
   assert.equal(entries[2].url, 'file:///E:/docs/' + encodeURIComponent('中文 目录') + '/')
 })
 
+// Edge 159 的 file:// 目录页：名字含中文、空格、% 等时 url 参数是已编码的形式（与 name 不同）；url 与 name 相同的是无需编码的原名
+test('listing: Edge 159 对含中文、空格、% 的名字传入已编码的 url', () => {
+  // 条目地址 = 目录地址 + encodeURIComponent(文件名)，目录再加 /
+  const html = `<script>addRow("目录 空格","%E7%9B%AE%E5%BD%95%20%E7%A9%BA%E6%A0%BC",1,0,"0 B",1798625506,"2026/12/30 18:11:46")
+addRow("Q&A","Q&A",1,0,"0 B",1798625506,"2026/12/30 18:11:46")
+addRow("100%.txt","100%25.txt",0,1,"1 B",1798625506,"2026/12/30 18:11:46")
+addRow("笔记 说明.txt","%E7%AC%94%E8%AE%B0%20%E8%AF%B4%E6%98%8E.txt",0,6,"6 B",1798625506,"2026/12/30 18:11:46")
+addRow("表格.xlsx","%E8%A1%A8%E6%A0%BC.xlsx",0,1,"1 B",1798625506,"2026/12/30 18:11:46")
+addRow("a&b.txt","a&b.txt",0,1,"1 B",1798625506,"2026/12/30 18:11:46")
+addRow("it's.md","it's.md",0,1,"1 B",1798625506,"2026/12/30 18:11:46")
+</script>`
+  const dir = 'file:///E:/docs/'
+  const entries = parseListing(html, dir)
+  assert.deepEqual(entries.map((e) => e.name), ['目录 空格', 'Q&A', '100%.txt', '笔记 说明.txt', '表格.xlsx', 'a&b.txt', "it's.md"])
+  for (const e of entries) assert.equal(e.url, dir + encodeURIComponent(e.name) + (e.isDir ? '/' : ''), e.name)
+})
+
 test('listing: 服务器 <a href> 列表', () => {
   const html = `<h1>Directory listing for /docs/</h1><hr><ul>
 <li><a href="../">../</a></li>
