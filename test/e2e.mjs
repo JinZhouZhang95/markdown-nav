@@ -46,6 +46,15 @@ let cdp
 try {
   cdp = await connect(page.base)
   const go = async (url) => { await cdp.navigate(url); return cdp.waitFor('!!document.getElementById("mdn")', 15000) }
+  // F5：同一条目重新加载（保留标签页的 sessionStorage），等到新文档的正文与目录树都出来
+  const reloadPage = async () => {
+    await cdp.evaluate('window.__mdnBeforeReload = 1')
+    for (let i = cdp.events.length - 1; i >= 0; i--) if (cdp.events[i].method === 'Page.loadEventFired') cdp.events.splice(i, 1)
+    await cdp.send('Page.reload')
+    const ready = await cdp.waitFor('!window.__mdnBeforeReload && !!document.querySelector(".mdn-doc")?.children.length && document.querySelectorAll(".mdn-tree .mdn-node").length >= 1', 15000)
+    await sleep(300)
+    return ready
+  }
   const open = async (url) => { await go(url); await cdp.waitFor('document.querySelectorAll(".mdn-tree .mdn-node, .mdn-tree .mdn-tree-empty").length >= 1', 15000); await sleep(300) } // 等侧栏初始化
   const text = (sel) => cdp.evaluate(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`)
   const count = (sel) => cdp.evaluate(`document.querySelectorAll(${JSON.stringify(sel)}).length`)
@@ -276,7 +285,32 @@ try {
   await cdp.navigate('about:blank')
   await go(siteUrl + 'a.md#mdn=' + siteUrl + 'sub/c.md')
   await cdp.waitFor('!!document.querySelector(".mdn-tree .mdn-node")', 15000)
-  check('file:// 刷新带 hash 路由的地址：还原当前文件，根为其所在目录', (await cdp.evaluate('document.title')) === 'c.md' && (await text('.mdn-tb-path')) === 'c.md' && (await rootHref()) === winRoot.slice(0, -'site\\'.length) + 'site\\sub\\', `${await cdp.evaluate('document.title')} | ${await text('.mdn-tb-path')} | ${await rootHref()}`)
+  check('file:// 打开带 hash 路由的地址：还原当前文件，根为地址栏文件所在目录', (await cdp.evaluate('document.title')) === 'c.md' && (await text('.mdn-tb-path')) === 'sub/c.md' && (await rootHref()) === winRoot, `${await cdp.evaluate('document.title')} | ${await text('.mdn-tb-path')} | ${await rootHref()}`)
+  // 根目录规则：整页打开（含 F5）后，根 = 地址栏文件所在目录，也就是打开文件时设置的那个。页内切到子目录文件、会话中改过根目录都不改变它
+  const fixturesRoot = winRoot.slice(0, -'site\\'.length)
+  const state = async () => `${await cdp.evaluate('document.title')} | ${await text('.mdn-tb-path')} | ${await rootHref()}`
+  const expandDir = async (name) => { // 目录行出来后再展开（改根后树要重新读取）；已展开的不动
+    const row = `.mdn-tree .mdn-node.is-dir[data-url$="/${name}/"]`
+    await cdp.waitFor(`!!document.querySelector('${row}')`, 10000)
+    if (!(await cdp.evaluate(`document.querySelector('${row}').classList.contains('is-open')`))) await cdp.evaluate(`document.querySelector('${row} .mdn-twisty').click()`)
+  }
+  const openInPage = async (dir, file, text) => {
+    await expandDir(dir)
+    const shown = await hasFile(file)
+    await clickLabel(`.mdn-tree .mdn-node.is-file .mdn-label[href$="/${dir}/${file}"]`)
+    return shown && cdp.waitFor(`(document.querySelector(".mdn-doc")?.textContent || "").includes(${JSON.stringify(text)})`, 15000)
+  }
+  const rootIs = (value) => cdp.waitFor(`document.querySelector(".mdn-root-input").value === ${JSON.stringify(value)}`, 10000)
+  await open(siteUrl + 'a.md')
+  const openedC = await openInPage('sub', 'c.md', '子目录文档 C')
+  await reloadPage()
+  check('F5：根目录输入框回到打开文件时设置的根，当前文件与展开状态还原', openedC && (await cdp.evaluate('document.title')) === 'c.md' && (await text('.mdn-tb-path')) === 'sub/c.md' && (await rootHref()) === winRoot && (await text('.mdn-node.is-current .mdn-label')) === 'c.md' && (await count('.mdn-node.is-dir.is-open[data-url$="/sub/"]')) === 1, await state())
+  const upTo = async (value) => { await clickLabel('[data-tool="up"]'); return rootIs(value) }
+  check('会话中把根改到上级后 F5：根仍是地址栏文件所在目录', (await upTo(fixturesRoot)) && (await reloadPage()) && (await text('.mdn-tb-path')) === 'sub/c.md' && (await rootHref()) === winRoot, await state())
+  const wentUp = await upTo(fixturesRoot)
+  const openedOutside = await openInPage('outside', 'other.md', 'A file outside')
+  await reloadPage()
+  check('F5 时当前文件不在地址栏文件的目录下：根取当前文件所在目录', wentUp && openedOutside && (await text('.mdn-tb-path')) === 'other.md' && (await rootHref()) === fixturesRoot + 'outside\\', await state())
 
   // 9b. 大纲：点击条目高亮随之切换（末尾的标题滚不到顶边也选中）；滚动正文时高亮跟随
   log('--- outline')

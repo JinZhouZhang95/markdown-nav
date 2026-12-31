@@ -16,7 +16,7 @@ Opening a local `.md` file in a browser is a lonely experience: you cannot see w
 ### Folder tree sidebar
 
 - Two tabs, **Folder** and **Outline**; toolbar buttons for new folder, refresh, an eye toggle (show all files; hidden items are dimmed) and search.
-- Root path bar: shows the current root, accepts a path to switch roots, `↑` goes up one level, and hovering a folder shows `⌂` to make it the root. When a page is opened in a new tab the root is the file's own folder.
+- Root path bar: shows the current root, accepts a path to switch roots, `↑` goes up one level, and hovering a folder shows `⌂` to make it the root. On a full-page open (address bar, new tab, F5) the root is the folder of the file in the address bar. An in-page switch to another file does not change it.
 - Click to expand or collapse, double-click to open the folder index page. The `⋯` button on each row and the context menu offer: copy absolute path, rename (undoable), new folder, delete (confirmed inside the menu).
 
 ### Reading

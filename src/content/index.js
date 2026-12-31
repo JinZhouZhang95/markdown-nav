@@ -59,11 +59,12 @@ async function boot() {
   await ready()
   history.scrollRestoration = 'manual'
 
-  // 整页打开（地址栏、F5、新标签页）：根目录 = 打开文件所在目录（目录页为该目录）
+  // 整页打开（地址栏、F5、新标签页）：根目录 = 地址栏文件所在目录（目录页为该目录），页内切换与会话中改根都不改变它
   // file:// 页面改不了地址栏路径：页内切换后的当前文件记在 # 里（hash 路由），F5 据此还原
   const route = parseHash(location.hash)
   const pageUrl = location.href.split('#')[0]
-  const dir = dirname(route.url || pageUrl)
+  const pageDir = dirname(pageUrl)
+  const dir = route.url && !route.url.startsWith(pageDir) ? dirname(route.url) : pageDir
   const store = {
     load: () => { try { return JSON.parse(sessionStorage.getItem('mdn:tree') || 'null') } catch { return null } },
     save: (s) => { try { const j = JSON.stringify(s); sessionStorage.setItem('mdn:tree', j.length > 2e6 ? JSON.stringify({ root: s.root, expanded: s.expanded }) : j) } catch {} },
