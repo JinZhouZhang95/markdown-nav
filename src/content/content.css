@@ -47,7 +47,7 @@ body.mdn-body { white-space: normal; }
 .mdn-doc:has(> .mdn-raw, > .mdn-src, > .mdn-editor, > .mdn-frame, > .mdn-media, > .mdn-notice) { padding: 0; } /* 贴边的视图：内边距由内容决定，换视图的代码不用管类名 */
 .mdn-icon { display: block; flex: none; }
 .mdn-row-icon { display: inline-flex; color: var(--muted); flex: none; }
-.mdn-node.is-dir > .mdn-row .mdn-row-icon { color: var(--fg); }
+.mdn-node.is-dir > .mdn-row .mdn-row-icon, .mdn-newfolder .mdn-row-icon { color: var(--fg); }
 #mdn[data-width="centered"] .mdn-doc, #mdn[data-width="custom"] .mdn-doc { max-width: var(--mdn-max); margin: 0 auto; }
 .mdn-doc > :first-child { margin-top: 0 !important; }
 .mdn-main::-webkit-scrollbar, .mdn-side-body::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -94,7 +94,7 @@ body.mdn-body { white-space: normal; }
 .mdn-tab { padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .05em; cursor: pointer; white-space: nowrap; }
 .mdn-tab:hover { background: var(--hover); color: var(--fg); }
 .mdn-tab.is-active { background: var(--hover); color: var(--fg); }
-.mdn-keys { display: flex; gap: 1px; flex: none; }
+.mdn-keys { display: flex; gap: 0; flex: none; } /* 同 pi-web：按键相接 */
 .mdn-rootbar { display: flex; align-items: center; gap: 2px; padding: 2px 6px 6px 8px; }
 .mdn-root-input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font: 12px/1.4 var(--mono); }
 .mdn-root-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -108,7 +108,7 @@ body.mdn-body { white-space: normal; }
 /* 眼睛开著时显示的隐藏项（. 开头）：变淡，同 pi-web */
 .mdn-node.is-hidden > .mdn-row > .mdn-row-icon, .mdn-node.is-hidden > .mdn-row > .mdn-label { opacity: .55; }
 .mdn-node.is-hidden > .mdn-row > .mdn-label { color: var(--muted); }
-.mdn-rename { flex: 1; min-width: 0; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; outline: none; }
+.mdn-rename { flex: 1; min-width: 0; height: 20px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; line-height: 18px; outline: none; }
 .mdn-tree-status .mdn-status-undo { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
 .mdn-tree-status .mdn-status-undo:hover { background: var(--hover); }
 .mdn-side-body { flex: 1; overflow: auto; padding: 6px 4px 12px; }
@@ -117,7 +117,7 @@ body.mdn-body { white-space: normal; }
 .mdn-tool:hover { background: var(--hover); color: var(--fg); }
 .mdn-tool.is-on { background: var(--hover); color: var(--fg); }
 .mdn-tool:disabled { opacity: .4; cursor: default; background: transparent; }
-.mdn-newfolder-input { flex: 1; min-width: 0; padding: 1px 4px; border: 1px solid var(--accent); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; outline: none; }
+.mdn-newfolder-input { flex: 1; min-width: 0; height: 20px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 5px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; line-height: 18px; outline: none; }
 .mdn-tree-tools { display: flex; align-items: center; gap: 4px; padding: 2px 6px 6px; font-size: 12px; }
 .mdn-up { border: 1px solid var(--border); background: var(--bg); color: var(--muted); border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .mdn-up:disabled { opacity: .4; cursor: default; }
@@ -132,7 +132,9 @@ body.mdn-body { white-space: normal; }
 .mdn-children { margin-left: 12px; border-left: 1px solid var(--border); padding-left: 4px; }
 .mdn-row { display: flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 6px; font-size: 13px; }
 .mdn-row:hover { background: var(--hover); }
+.mdn-newfolder .mdn-row:hover { background: transparent; } /* 同 pi-web：输入行没有悬停底色 */
 .mdn-twisty, .mdn-twisty-spacer { width: 16px; flex: 0 0 16px; text-align: center; }
+.mdn-twisty-spacer { height: 1lh; } /* 占位撑出一行文字的高度：只有输入框的行（新建、重命名）与相邻行等高 */
 .mdn-twisty { display: inline-flex; align-items: center; justify-content: center; width: 16px; flex: 0 0 16px; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
 .mdn-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); text-decoration: none; }
 .mdn-label:hover { color: var(--accent); }

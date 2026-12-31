@@ -63,7 +63,7 @@
   "ui_clear_search": { "message": "Clear search" },
   "ui_show_all_files": { "message": "Show all files (including non-Markdown and hidden files)" },
   "ui_new_folder": { "message": "New folder" },
-  "ui_new_folder_name": { "message": "Folder name" },
+  "ui_new_folder_exists": { "message": "A folder with this name already exists" },
   "ui_new_folder_unsupported": { "message": "New folders can be created in local folders only" },
   "ui_new_folder_denied": { "message": "Write access to the root folder was not granted" },
   "ui_new_folder_mismatch": { "message": "The selected folder is not the current root; select the current root folder" },

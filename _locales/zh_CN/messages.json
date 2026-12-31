@@ -63,7 +63,7 @@
   "ui_clear_search": { "message": "清除搜索" },
   "ui_show_all_files": { "message": "显示全部文件（含非 Markdown 与隐藏文件）" },
   "ui_new_folder": { "message": "新建文件夹" },
-  "ui_new_folder_name": { "message": "文件夹名称" },
+  "ui_new_folder_exists": { "message": "同名文件夹已存在" },
   "ui_new_folder_unsupported": { "message": "仅本地目录支持新建文件夹" },
   "ui_new_folder_denied": { "message": "未获得根目录的写入授权" },
   "ui_new_folder_mismatch": { "message": "选择的文件夹与当前根目录不一致，请选中当前根目录" },

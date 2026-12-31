@@ -40,10 +40,10 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
           <button type="button" class="mdn-tab" data-tab="outline"></button>
         </div>
         <div class="mdn-keys">
-          <button type="button" class="mdn-tool" data-tool="newfolder">${icon('folderPlus')}</button>
-          <button type="button" class="mdn-tool" data-tool="refresh">${icon('refresh')}</button>
-          <button type="button" class="mdn-tool" data-tool="allfiles">${icon('eye')}</button>
-          <button type="button" class="mdn-tool" data-tool="search">${icon('search')}</button>
+          <button type="button" class="mdn-tool" data-tool="newfolder">${icon('folderPlus', 13)}</button>
+          <button type="button" class="mdn-tool" data-tool="refresh">${icon('refresh', 13)}</button>
+          <button type="button" class="mdn-tool" data-tool="allfiles">${icon('eye', 13)}</button>
+          <button type="button" class="mdn-tool" data-tool="search">${icon('search', 13)}</button>
         </div>
       </div>
       <div class="mdn-rootbar">
@@ -142,7 +142,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   const labelHtml = (e) => state.renaming === e.url
     ? `<input type="text" class="mdn-rename" spellcheck="false" value="${escapeHtml(state.newName || e.name)}"${e.isDir ? ' data-dir="1"' : ''}>`
     : `<a class="mdn-label" href="${escapeHtml(e.url)}"${e.hidden ? ` title="${escapeHtml(displayPath(e.url))}\n${escapeHtml(t('ui_hidden_reason'))}"` : ''}>${escapeHtml(e.name)}</a>`
-  const newFolderRow = (dirUrl) => state.creatingIn === dirUrl ? `<li class="mdn-newfolder"><div class="mdn-row"><span class="mdn-twisty-spacer"></span><span class="mdn-row-icon">${icon('folder', 13)}</span><input type="text" class="mdn-newfolder-input" spellcheck="false" placeholder="${escapeHtml(t('ui_new_folder_name'))}" value="${escapeHtml(state.newName)}"></div></li>` : ''
+  const newFolderRow = (dirUrl) => state.creatingIn === dirUrl ? `<li class="mdn-newfolder"><div class="mdn-row"><span class="mdn-twisty-spacer"></span><span class="mdn-row-icon">${icon('folder', 14)}</span><input type="text" class="mdn-newfolder-input" spellcheck="false" value="${escapeHtml(state.newName)}"></div></li>` : ''
   function nodeHtml(e) {
     if (e.isDir) {
       const open = state.expanded.has(e.url)
@@ -266,6 +266,8 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     submitNewFolder(dirUrl, name)
   }
   async function submitNewFolder(dirUrl, name) {
+    // 文件系统不分大小写，创建接口遇到同名不报错也不新建：先拦下并提示（同 pi-web）
+    if (state.children.get(dirUrl)?.some((e) => e.name.toLowerCase() === name.toLowerCase())) return showStatus(t('ui_new_folder_exists'))
     showStatus('')
     try { await createFolder(state.root, dirUrl, name) } catch (e) { return showStatus(`${t('ui_new_folder_failed')}：${errMsg(e)}`) }
     state.cache.delete(dirUrl)
@@ -286,7 +288,14 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     if (ev.target.classList.contains('mdn-newfolder-input') && state.creatingIn) finishNewFolder(ev.target, true)
     else if (ev.target.classList.contains('mdn-rename') && state.renaming) finishRename(ev.target, true)
   })
-  tools.newfolder.addEventListener('click', () => (state.creatingIn ? $('.mdn-newfolder-input')?.focus() : startCreateFolder(state.root)))
+  // 同 pi-web：按新建文件夹键时清空搜索并回到文件夹面板，否则输入行落在看不见的面板里
+  tools.newfolder.addEventListener('click', () => {
+    if (state.creatingIn) return $('.mdn-newfolder-input')?.focus()
+    search.value = ''; searchClear.hidden = true; state.searchId++
+    setSearchOpen(false)
+    showPanel('folder')
+    return startCreateFolder(state.root)
+  })
 
   // ---------- 重命名：改名后列表缓存、展开状态、编辑稿、当前文件都跟着改；状态行可撤销 ----------
   function finishRename(target, submit) {
