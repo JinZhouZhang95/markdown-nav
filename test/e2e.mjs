@@ -608,14 +608,15 @@ try {
   check('回车后改名（桩记录 move），状态行提示并给「撤销」', await cdp.waitFor('document.querySelector(".mdn-rename") === null && !!document.querySelector(".mdn-status-undo")', 8000) && /已重命名为 renamed\.txt/.test(await text('.mdn-tree-status')) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt']))
   await clickLabel('.mdn-status-undo')
   check('撤销：改回原名', await cdp.waitFor('!document.querySelector(".mdn-status-undo")', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt', 'site/renamed.txt -> notes.txt']))
-  await edit('改动\n') // 删除的是正在编辑的文件
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]'); await cdp.waitFor('document.title === "b.md"', 10000) // 删除的是正在编辑的文件：先页内打开它
+  await edit('改动\n')
   await contextMenu('b.md'); await clickLabel('.mdn-menu-item[data-id="delete"]')
   check('删除：菜单内确认问答（红色「删除」+「取消」，说明无法撤销）', await cdp.waitFor('!!document.querySelector(".mdn-menu-question")', 5000) && (await text('.mdn-menu-question .mdn-menu-title')) === '删除 b.md？' && /无法撤销/.test(await text('.mdn-menu-question-text')) && (await count('.mdn-menu-question-confirm')) === 1)
   await clickLabel('.mdn-menu-question-cancel')
   check('取消：不删除', await cdp.waitFor('!document.querySelector(".mdn-menu")', 5000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.removed')) === '[]')
   await contextMenu('b.md'); await clickLabel('.mdn-menu-item[data-id="delete"]'); await cdp.waitFor('!!document.querySelector(".mdn-menu-question-confirm")', 5000); await clickLabel('.mdn-menu-question-confirm')
   check('确认后删除（桩记录 removeEntry），提示已删除', await cdp.waitFor('!document.querySelector(".mdn-menu") && /已删除 b\.md/.test(document.querySelector(".mdn-tree-status").textContent)', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.removed')) === JSON.stringify(['site/b.md']))
-  check('删除正在编辑的文件：编辑状态结束，回到目录页', await cdp.evaluate(`!${editor} && !document.querySelector('.mdn-main').classList.contains('is-editing') && !document.querySelector('.mdn-mode[data-mode="cancel"]') && !!document.querySelector('.mdn-folder')`))
+  check('删除正在编辑的文件：编辑状态结束，回到目录页', await cdp.waitFor(`!${editor} && !document.querySelector('.mdn-main').classList.contains('is-editing') && !document.querySelector('.mdn-mode[data-mode="cancel"]:not([hidden] *)')?.checkVisibility() && !!document.querySelector('.mdn-folder')`, 10000))
   await contextMenu('b.md'); await cdp.waitFor('!!document.querySelector(".mdn-menu-item[data-id=delete]")', 5000)
   await cdp.evaluate('document.querySelector(".mdn-menu-item[data-id=delete]").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))')
   check('Shift+点「删除」跳过确认', await cdp.waitFor('!document.querySelector(".mdn-menu") && !document.querySelector(".mdn-menu-question")', 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.removed.length')) === 2)
@@ -666,6 +667,7 @@ try {
   log('--- renderTxt off')
   const setRenderTxt = (on) => cdp.evaluateInIsolated(extId, `(async () => { const s = (await chrome.storage.sync.get('settings')).settings || {}; await chrome.storage.sync.set({ settings: { ...s, renderTxt: ${on} } }); return 'ok' })()`)
   const reloaded = async () => { await cdp.evaluate('window.__mdnBeforeReload = 1'); await sleep(50); return cdp.waitFor('!window.__mdnBeforeReload && !!document.querySelector(".mdn-tree .mdn-node")', 15000) }
+  await open(siteUrl + 'a.md')
   await setRenderTxt(false)
   await reloaded()
   await clickLabel('[data-tool=allfiles]'); await hasFile('notes.txt') // 设置关闭后 txt 不算 Markdown 类文件，开着「眼睛」才列出
