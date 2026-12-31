@@ -10,7 +10,7 @@ import { gbkBytes, utf16Bytes } from '../tests/bytes.mjs'
 const root = resolve(import.meta.dirname, '..')
 const ext = join(root, 'ext')
 const site = join(root, 'test/fixtures/site')
-const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
+const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log', 'zz-pipes.txt'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
 for (const f of zzFiles) rmSync(f, { force: true })
 const log = (...a) => console.log('[e2e]', ...a)
 let pass = 0, fail = 0
@@ -273,6 +273,19 @@ try {
   await sleep(800)
   check('普通 HTML 页不接管', !(await cdp.evaluate('!!document.getElementById("mdn")')) && (await text('h1')) === 'Plain HTML page')
   check('.txt 当 Markdown 渲染', (await go(`${base}/notes.txt`)) && await cdp.waitFor('/粗体/.test(document.querySelector(".mdn-doc strong")?.textContent || "")', 10000))
+  // 含几千行竖线的文本（没有分隔行，不成表格）：整页打开到正文出来的用时不能随行数平方增长（#30）。
+  // 修复前 8000 行要卡半分钟以上，同样行数把竖线换成逗号只要 0.3 秒；上限 10 秒，给满载的机器留余量
+  const pipeRows = 8000, pipeLimit = 10000
+  writeFileSync(join(site, 'zz-pipes.txt'), `# 竖线文本\n\n${Array.from({ length: pipeRows }, (_, i) => `列${i} | 值${i} | 备注${i}`).join('\n')}\n`)
+  try {
+    const tPipe = Date.now()
+    await cdp.navigate(`${base}/zz-pipes.txt`)
+    // 先等正文真的出来再看用时：修复前这里卡半分钟，不等完，后面的用例会跟着失败
+    const pipeShown = await cdp.waitFor(`(document.querySelector(".mdn-doc")?.textContent || "").includes("备注${pipeRows - 1}")`, 180000)
+    const pipeMs = Date.now() - tPipe
+    check(`含 ${pipeRows} 行竖线的 txt：整页打开后正文在 ${pipeLimit / 1000} 秒内出来`, pipeShown && pipeMs < pipeLimit, pipeShown ? `${pipeMs} ms` : '180 秒内正文没出来')
+    check('竖线文本逐行显示在正文里', (await cdp.evaluate(`(document.querySelector(".mdn-doc")?.textContent.match(/备注\\d+/g) || []).length`)) === pipeRows && (await text('.mdn-tb-path')) === 'zz-pipes.txt' && (await text('.mdn-tb-meta')).startsWith('text · 8003 行 · '), `${await text('.mdn-tb-path')} | ${await text('.mdn-tb-meta')}`)
+  } finally { rmSync(join(site, 'zz-pipes.txt'), { force: true }) }
 
   // 9. file://（目录用隐藏 iframe 读取；页内切换用 hash 路由）
   log('--- file://')
