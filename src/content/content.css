@@ -150,7 +150,7 @@ body.mdn-body { white-space: normal; }
 .mdn-outline a:hover { background: var(--hover); }
 .mdn-outline a.is-active { color: var(--accent); font-weight: 600; background: var(--hover); }
 .mdn-outline .mdn-toc-skip > a { display: none; }
-.mdn-results-count { padding: 6px 10px; color: var(--muted); font-size: 12px; }
+.mdn-search-hint, .mdn-results-count { padding: 6px 10px; color: var(--muted); font-size: 12px; }
 .mdn-result { display: block; padding: 6px 10px; color: var(--fg); text-decoration: none; border-bottom: 1px solid var(--border); }
 .mdn-result:hover { background: var(--hover); }
 .mdn-result-name { font-size: 13px; font-weight: 600; }
