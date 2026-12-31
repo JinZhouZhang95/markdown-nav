@@ -9,7 +9,7 @@ import { encodeEditedText, detectIndentUnit, editableText } from '../src/shared/
 const root = resolve(import.meta.dirname, '..')
 const ext = join(root, 'ext')
 const site = join(root, 'test/fixtures/site')
-const zzFiles = ['zz-live.md', 'zz-empty.md'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
+const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
 for (const f of zzFiles) rmSync(f, { force: true })
 const log = (...a) => console.log('[e2e]', ...a)
 let pass = 0, fail = 0
@@ -159,6 +159,23 @@ try {
   await cdp.evaluate('window.__mdnProbe = 7; document.querySelector(".mdn-result").click()')
   check('点击结果页内打开并高亮关键词', await cdp.waitFor('location.pathname === "/b.md" && document.querySelectorAll(".mdn-doc mark").length >= 2', 15000) && (await cdp.evaluate('window.__mdnProbe')) === 7)
   check('Esc 清空并关闭搜索框，回到目录树', await cdp.evaluate('(() => { const i = document.querySelector(".mdn-search"); i.focus(); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return document.querySelector(".mdn-search-row").hidden && i.value === "" && !document.querySelector("[data-panel=folder]").hidden })()'))
+  // 文件内容变了：点刷新按键之后，搜索读到磁盘上的新内容
+  const bPath = join(site, 'b.md'), bOrig = readFileSync(bPath)
+  const searchFor = async (q) => {
+    await clickLabel('[data-tool=search]')
+    await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-search"); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event("input")) })()`)
+    return cdp.waitFor('/个文件，共/.test(document.querySelector(".mdn-results-count")?.textContent || "")', 15000)
+  }
+  try {
+    writeFileSync(bPath, bOrig.toString('utf8').replace('needle-word-123', 'needle-word-gone'))
+    await clickLabel('[data-tool=refresh]'); await sleep(800)
+    await searchFor('needle-word-123')
+    check('文件内容变化后点刷新：搜索不再命中旧内容', /0 个文件/.test(await text('.mdn-results-count')), await text('.mdn-results-count'))
+  } finally {
+    writeFileSync(bPath, bOrig)
+    await cdp.evaluate('(() => { const i = document.querySelector(".mdn-search"); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) })()')
+    await clickLabel('[data-tool=refresh]')
+  }
 
   // 5. 根目录规则：整页打开 = 文件所在目录；页内切换不换根（根外文件除外）；自选根目录
   log('--- choose root')
@@ -574,6 +591,18 @@ try {
     await clickLabel('[data-act="theme"]')
     await cdp.waitFor(`document.documentElement.dataset.theme !== ${JSON.stringify(now)}`, 10000)
   }
+  // 12d. 超过 2 MB 的文件只读前 2 MB：要有提示
+  log('--- truncated read')
+  writeFileSync(join(site, 'zz-big.log'), `${'x'.repeat(100)}\nEND-MARKER\n${'y'.repeat(2.1e6)}`)
+  await clickLabel('[data-tool=allfiles]') // .log 不是 Markdown 类文件，开着「眼睛」才列出
+  await cdp.waitFor('document.querySelector("[data-tool=allfiles]").classList.contains("is-on")', 10000)
+  await clickLabel('[data-tool=refresh]'); await hasFile('zz-big.log')
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-big.log"]')
+  check('超过 2 MB 的文件：显示被截断的提示', await cdp.waitFor('!!document.querySelector(".mdn-src") && !!document.querySelector(".mdn-read-notice:not([hidden])")', 15000) && /2 MB/.test(await text('.mdn-read-notice')), await text('.mdn-read-notice'))
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-live.md"]')
+  await cdp.waitFor('document.title === "zz-live.md"', 10000)
+  check('换到没有截断的文件：提示消失', await cdp.evaluate('document.querySelector(".mdn-read-notice")?.hidden !== false'))
+  await clickLabel('[data-tool=allfiles]')
 
   // 13. 右键菜单 / ⋯（同 pi-web 文件树）：复制绝对路径、重命名（可撤销）、在子文件夹新建、删除（菜单内确认）；眼睛显示隐藏项并变淡
   log('--- tree menu')
