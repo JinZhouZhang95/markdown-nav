@@ -3,6 +3,7 @@ import { loadSettings } from '../shared/settings.js'
 import { createRenderer } from '../content/render.js'
 import { createDocView } from '../content/view.js'
 import { t } from '../shared/i18n.js'
+import { decodeText } from '../shared/decode.js'
 
 // 扩展页内直接用 <script> 加载扩展自带脚本（同源）
 const once = (fn) => { let p; return () => (p ??= fn()) }
@@ -42,7 +43,7 @@ async function main() {
   })
 
   const open = async (file) => {
-    payload = { name: file.name, text: await file.text() }
+    payload = { name: file.name, text: decodeText(new Uint8Array(await file.arrayBuffer())) }
     await view.render(payload.text, { title: file.name })
   }
   addEventListener('dragover', (e) => e.preventDefault())

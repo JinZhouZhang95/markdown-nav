@@ -1,6 +1,7 @@
 // 设置表单：popup 与选项页共用；改动直接写 storage.sync，内容脚本监听 storage.onChanged
 import { DEFAULTS, SCHEMA, get, set, loadSettings } from './shared/settings.js'
 import { t } from './shared/i18n.js'
+import { decodeText } from './shared/decode.js'
 
 const labelKey = (key) => 's_' + key.replace(/\./g, '_')
 
@@ -67,7 +68,7 @@ export async function mountSettingsForm(root, { withOpenFile = false } = {}) {
       const f = file.files[0]
       if (!f) return
       const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
-      await chrome.storage.local.set({ ['viewer:' + id]: { name: f.name, text: await f.text() } })
+      await chrome.storage.local.set({ ['viewer:' + id]: { name: f.name, text: decodeText(new Uint8Array(await f.arrayBuffer())) } })
       chrome.tabs.create({ url: chrome.runtime.getURL('viewer/viewer.html?id=' + id) })
     })
     open.addEventListener('click', () => file.click())
