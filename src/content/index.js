@@ -232,6 +232,7 @@ async function boot() {
       try { result = await writeText(sidebar.getRoot(), p.url, text, base) } catch (e) { result = { error: String(e.message || e) } }
       if (result.conflict) { markConflict(p.url, revision); return view.setEditState({ changedOnDisk: true }) }
       if (result.error) { if (draftAt(p.url, revision)) view.setEditState({ saveError: result.error }); return }
+      sidebar.forgetText(p.url) // 磁盘上的文本变了：搜索不能再命中旧内容
       const after = draftAt(p.url, revision)
       if (!after) return // 保存期间已取消并重开：不动新的编辑稿
       if (after.text === text) return finishEditing() // 保存期间没有新输入：编辑结束

@@ -347,7 +347,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   tools.refresh.addEventListener('click', () => { // 刷新后图标变 ✓ 2 秒（同 pi-web）
     setHtml(tools.refresh, icon('check'))
     setTimeout(() => setHtml(tools.refresh, icon('refresh')), 2000)
-    state.cache.clear()
+    state.cache.clear(); state.textCache.clear() // 目录和文件文本都重新读：文件内容变了，搜索才能跟上
     return init({ reload: true })
   })
   tools.allfiles.addEventListener('click', () => saveSettings({ showAllFiles: !getSettings().showAllFiles }).catch(() => {}))
@@ -525,6 +525,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     el, setRoot, setCurrent, setHeadings, onScroll, init, listDir, reveal, openSearch, showPanel, showStatus,
     getRoot: () => state.root,
     refreshTree: () => { state.cache.clear(); return init({ reload: true }) },
+    forgetText: (url) => state.textCache.delete(url),
     focusSearch: () => openSearch(),
   }
 }
