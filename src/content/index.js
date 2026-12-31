@@ -9,7 +9,7 @@ import { parseListing } from '../shared/listing.js'
 import { t } from '../shared/i18n.js'
 import { editableText } from '../shared/text-edit.js'
 import { copyText } from '../shared/clipboard.js'
-import { getDraft, startDraft, endDraft, draftAt, rebaseDraft, markConflict, isDirty } from './drafts.js'
+import { getDraft, startDraft, endDraft, draftAt, rebaseDraft, markConflict, isDirty, hasDirtyDraft } from './drafts.js'
 import { canCreateFolder as canWriteRoot, rootHandle, writeText } from './fs.js'
 import { dirname, parentDir, fileName, escapeHtml, formatSize, formatTime, fileKind, looksBinary, extOf, routeHash, parseHash, decodeSafe, inRoot } from '../shared/util.js'
 
@@ -211,10 +211,12 @@ async function boot() {
     const returnMode = getDraft(page.url)?.returnMode
     endDraft(page.url)
     view.endEdit()
-    if (!returnMode) return
-    page.mode = returnMode
-    if (page.kind === 'md' || page.kind === 'txt') await showMarkdown(page.url)
-    else await showFile(page.url, page.kind)
+    if (returnMode) {
+      page.mode = returnMode
+      if (page.kind === 'md' || page.kind === 'txt') await showMarkdown(page.url)
+      else await showFile(page.url, page.kind)
+    }
+    if (movedPath) return jumpToMovedPath() // 地址栏里的路径已被重命名：编辑结束了，可以整页跳过去
   }
   const confirmDiscard = () => { const d = getDraft(page.url); return !isDirty(d) || confirm(t('ui_discard_edit', fileName(page.url) || page.url)) }
   async function cancelEditing() {
@@ -261,18 +263,35 @@ async function boot() {
     view.showEditor({ url: p.url, draft: next, text: next.text, wrap: settings.codeWrap, focus: true })
   }
 
+  // file:// 页面改不了地址栏里的路径：地址栏里的文件（或它所在的目录）被重命名后，F5 打开的是旧路径。只有整页跳到新路径才改得过来
+  let movedPath = ''
   // 目录树里重命名了条目：当前文件在其中，地址（含 file:// 的 hash 路由）与标题栏路径跟着改
   function onEntryMoved(from, to) {
-    if (!(currentUrl === from || currentUrl.startsWith(from.endsWith('/') ? from : from + '/'))) return
-    currentUrl = to + currentUrl.slice(from.length)
-    if (page) page.url = currentUrl
-    const h = parseHash(location.hash)
-    const frag = h.heading ? '#' + encodeURIComponent(h.heading) : ''
-    try { history.replaceState(history.state, '', location.protocol === 'file:' ? routeHash(currentUrl + frag) : currentUrl + frag) } catch {}
-    view.setTitle({ url: currentUrl })
+    const inside = (u) => u === from || u.startsWith(from.endsWith('/') ? from : from + '/')
+    if (inside(currentUrl)) {
+      currentUrl = to + currentUrl.slice(from.length)
+      if (page) page.url = currentUrl
+      const h = parseHash(location.hash)
+      const frag = h.heading ? '#' + encodeURIComponent(h.heading) : ''
+      try { history.replaceState(history.state, '', location.protocol === 'file:' ? routeHash(currentUrl + frag) : currentUrl + frag) } catch {}
+      view.setTitle({ url: currentUrl })
+    }
+    const base = movedPath || (location.protocol === 'file:' ? pageUrl : '')
+    if (!base || !inside(base)) return
+    movedPath = to + base.slice(from.length)
+    if (movedPath === pageUrl) movedPath = '' // 改回原名（撤销）：地址栏里的路径又在了，不用跳
+    else jumpToMovedPath()
+  }
+  // 整页跳到改名后的路径。编辑稿只在内存里：有未保存的编辑稿时先不跳，等编辑结束（finishEditing）再跳。
+  // 跳之前让目录树重新读取：下一页的目录树来自标签页记忆，不重读会留着旧名字
+  async function jumpToMovedPath() {
+    if (hasDirtyDraft()) return
+    await sidebar.refreshTree()
+    if (movedPath && !hasDirtyDraft()) location.replace(movedPath + location.hash)
   }
   // 删除的是当前文件（或其所在目录）：回到上级目录页
   function onEntryDeleted(url) {
+    if (movedPath && (movedPath === url || movedPath.startsWith(url.endsWith('/') ? url : url + '/'))) movedPath = '' // 要跳过去的路径没了
     if (currentUrl === url || currentUrl.startsWith(url.endsWith('/') ? url : url + '/')) return openUrl(url.endsWith('/') ? parentDir(url) : dirname(url))
   }
 
