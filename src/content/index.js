@@ -119,7 +119,7 @@ async function boot() {
     if (!target.startsWith(sidebar.getRoot())) await sidebar.setRoot(dirname(target))
     if (target !== currentUrl) return // 换根期间已切到别的文件
     if (target.endsWith('/')) await renderFolder(target)
-    else if (fileKind(target) === 'md' || fileKind(target) === 'txt') await showMarkdown(target, { keepScroll })
+    else if (fileKind(target) === 'md' || (fileKind(target) === 'txt' && settings.renderTxt)) await showMarkdown(target, { keepScroll }) // 设置关闭时 txt 同其他文本文件，显示源码
     else await showFile(target, fileKind(target))
     const frag = parseHash(location.protocol === 'file:' ? routeHash(url) : '#' + (url.split('#')[1] || ''))
     if (scroll != null || !(frag.q || (frag.heading && view.doc.getElementById(frag.heading)))) view.main.scrollTop = scroll ?? 0
