@@ -318,6 +318,7 @@ async function boot() {
     folderUrl = target
     page = { url: target, kind: 'folder', mode: '' }
     shown = 'folder'
+    view.endEdit() // 删除的可能是正在编辑的文件：目录页不能带着编辑状态
     view.setEditable(null)
     view.doc.replaceChildren(Object.assign(document.createElement('p'), { className: 'mdn-tree-empty', textContent: t('ui_loading') }))
     const r = await bgList(target)
