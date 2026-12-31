@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { readFileSync, statSync, readdirSync, existsSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { launch, connect, sleep } from './cdp.mjs'
+import { launch, connect, openWS, sleep } from './cdp.mjs'
 import { encodeEditedText, detectIndentUnit, editableText } from '../src/shared/text-edit.js'
 import { gbkBytes, utf16Bytes } from '../tests/bytes.mjs'
 
@@ -26,6 +26,7 @@ const listing = (dirPath) => {
   return `<html><head><meta charset="utf-8"></head><body><h1>Index of</h1><table id="tbody"></table><script>function addRow(name, url, isdir, size, size_string, date_modified, date_modified_string) {}</script><script>\n${rows}\n</script></body></html>`
 }
 let listingRequests = 0
+const failNextListing = new Set() // 列在这里的目录，下一次目录请求回 500（只失败一次）
 const server = createServer((req, res) => {
   let p
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { res.writeHead(400); return res.end('bad url: ' + req.url) }
@@ -35,6 +36,7 @@ const server = createServer((req, res) => {
   if (statSync(abs).isDirectory()) {
     if (!p.endsWith('/')) { res.writeHead(301, { Location: p + '/' }); return res.end() }
     listingRequests++
+    if (failNextListing.delete(p)) { res.writeHead(500); return res.end('forced listing failure') }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     return res.end(listing(abs))
   }
@@ -110,6 +112,18 @@ try {
   check('单击文件夹 = 展开，不跳转', (await hasFile('c.md')) && (await cdp.evaluate('location.pathname')) === '/a.md')
   await clickLabel(subLabel)
   check('再次单击 = 收起', await cdp.waitFor(`!${'[...document.querySelectorAll(".mdn-tree .mdn-node.is-file .mdn-label")].some(a => a.textContent === "c.md")'}`, 10000))
+  // 目录读取失败（服务端这一次回 500）：状态行只报读取失败和错误详情，不归因于文件 URL 权限；收起再展开要重新读取
+  const tocLabel = '.mdn-tree .mdn-node.is-dir[data-url$="/toc/"] > .mdn-row .mdn-label'
+  failNextListing.add('/toc/')
+  await clickLabel(tocLabel)
+  const tocFailed = await cdp.waitFor('!!document.querySelector(\'.mdn-node.is-dir[data-url$="/toc/"] .mdn-error\')', 8000)
+  check('目录读取失败：行上标 ✕，状态行只报读取失败和错误详情', tocFailed && (await text('.mdn-tree-status')) === '读取目录失败：HTTP 500', await text('.mdn-tree-status'))
+  const tocOpen = 'document.querySelector(\'.mdn-node.is-dir[data-url$="/toc/"]\').classList.contains("is-open")'
+  await clickLabel(tocLabel)
+  await cdp.waitFor(`!${tocOpen}`, 5000)
+  await clickLabel(tocLabel)
+  check('读取失败后收起再展开：重新读取并列出内容', await hasFile('outline.md'))
+  await clickLabel(tocLabel) // 收起，树恢复原状
   await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node.is-dir .mdn-twisty").click()')
   check('三角按钮展开子目录', await hasFile('c.md'))
   check('大纲数量与标题一致', (await count('.mdn-outline a')) === 3, String(await count('.mdn-outline a')))
@@ -308,6 +322,38 @@ try {
   check('file:// 前进回到 a.md', await cdp.waitFor('(document.querySelector(".mdn-doc")?.textContent || "").includes("标题一") && document.title === "测试文档 A"', 10000))
   await cdp.evaluate('document.querySelector(".mdn-outline a")?.click()')
   check('file:// 大纲锁点：hash 路由保留并附带标题 id', await cdp.waitFor('location.hash.startsWith(' + JSON.stringify('#mdn=' + siteUrl + 'a.md#') + ') && !!document.querySelector(".mdn-outline a.is-active")', 10000), await cdp.evaluate('location.hash'))
+  // 后台 Service Worker 停过之后第一次展开目录（当前文件不是 Markdown 时它 30 秒没有消息就自行停止）：目录页要等后台冷启动后才转交回来，
+  // 冷启动偶发慢于预算。概率事件这里做成确定的：停掉后台，并让它的下一次启动停在调试器里，过了预算再放行
+  const swTargets = async () => (await (await fetch(`${page.base}/json/list`)).json()).filter((t) => t.type === 'service_worker' && t.url.endsWith('/dist/background.js'))
+  const browser = await openWS((await (await fetch(`${page.base}/json/version`)).json()).webSocketDebuggerUrl) // 浏览器级会话：页面会话看不到扩展的后台
+  const swAttached = (waiting) => browser.events.filter((m) => m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'service_worker' && m.params.targetInfo.url.endsWith('/dist/background.js') && m.params.waitingForDebugger === waiting)
+  let heldListed = false, heldStart = null, heldInfo = ''
+  try {
+    await browser.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
+    // 正在运行的后台不是被停住的那次启动：先放开它，停掉后台后新起的那个才会等调试器
+    for (const m of swAttached(false)) await browser.send('Target.detachFromTarget', { sessionId: m.params.sessionId })
+    await cdp.send('ServiceWorker.enable')
+    let version // ServiceWorker.enable 的版本事件不一定在返回前就到
+    for (let i = 0; i < 40 && !version; i++) { version = cdp.events.filter((m) => m.method === 'ServiceWorker.workerVersionUpdated').flatMap((m) => m.params.versions).find((v) => v.scriptURL.endsWith('/dist/background.js')); if (!version) await sleep(100) }
+    if (!version) throw new Error('MD Nav service worker version not reported')
+    await cdp.send('ServiceWorker.stopWorker', { versionId: version.versionId })
+    for (let i = 0; i < 50 && (await swTargets()).length; i++) await sleep(100)
+    const stopped = (await swTargets()).length === 0
+    await cdp.evaluate('document.querySelector(\'.mdn-tree .mdn-node.is-dir[data-url$="/toc/"] .mdn-twisty\').click()')
+    await sleep(1500) // 帧 load 之后 800ms 的预算早已过去
+    heldStart = swAttached(true)[0] || null
+    if (heldStart) await browser.send('Runtime.runIfWaitingForDebugger', {}, heldStart.params.sessionId)
+    heldListed = await hasFile('outline.md')
+    heldInfo = `worker ${stopped ? 'stopped' : 'STILL RUNNING'} before the click, its start ${heldStart ? 'held until 1500 ms' : 'NOT held'}; status "${await text('.mdn-tree-status')}"`
+  } catch (e) {
+    heldInfo = 'EXCEPTION ' + (e.message || e)
+  } finally {
+    for (const m of swAttached(true)) await browser.send('Runtime.runIfWaitingForDebugger', {}, m.params.sessionId).catch(() => {}) // 中途出错时也不能把后台一直停住
+    await browser.send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {})
+    browser.ws.close()
+  }
+  check('后台停过且冷启动慢于 800ms 预算：展开目录仍列出来', heldListed && !!heldStart, heldInfo)
+  await cdp.evaluate('document.querySelector(\'.mdn-tree .mdn-node.is-dir[data-url$="/toc/"] .mdn-twisty\').click()') // 收起，树恢复原状
   await cdp.evaluate('document.querySelector(".mdn-tree .mdn-node.is-dir .mdn-twisty").click()')
   await hasFile('c.md')
   await cdp.evaluate('window.__mdnProbe = 9; document.querySelector(".mdn-tree .mdn-node.is-dir > .mdn-row .mdn-label").dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, detail: 2}))')
