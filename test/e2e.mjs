@@ -10,7 +10,7 @@ import { gbkBytes, utf16Bytes } from '../tests/bytes.mjs'
 const root = resolve(import.meta.dirname, '..')
 const ext = join(root, 'ext')
 const site = join(root, 'test/fixtures/site')
-const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log', 'zz-pipes.txt', 'zz-rename.md', 'zz-renamed.md', 'zz-renamed-2.md'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
+const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log', 'zz-pipes.txt', 'zz-rename.md', 'zz-renamed.md', 'zz-renamed-2.md', 'zz-moved.md', 'zz-page.md', 'zz-page-2.md'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
 for (const f of zzFiles) rmSync(f, { force: true })
 const log = (...a) => console.log('[e2e]', ...a)
 let pass = 0, fail = 0
@@ -789,11 +789,11 @@ try {
   await clickLabel('.mdn-status-undo')
   check('撤销：改回原名', await cdp.waitFor('!document.querySelector(".mdn-status-undo")', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt', 'site/renamed.txt -> notes.txt']))
   // 重命名正在编辑的文件（#9）：改名后继续输入再按 Ctrl+S，改名后输入的内容也要写进改名后的文件；改名时编辑稿没有改动的情况一样
-  const renameEntry = async (from, to) => { // 桩只记录 move，目录树与保存后的重绘读的是磁盘，所以磁盘上也先改名；改名完成（状态行提示）返回 true
+  const renameEntry = async (from, to) => { // 桩只记录 move，目录树与保存后的重绘读的是磁盘，所以磁盘上也先改名；改名完成（状态行提示，或页面已整页跳到新路径）返回 true
     renameSync(join(site, from), join(site, to))
     await contextMenu(from); await clickLabel('.mdn-menu-item[data-id="rename"]')
     await cdp.waitFor('!!document.querySelector(".mdn-rename")', 5000)
-    return cdp.waitFor(`(() => { const i = document.querySelector(".mdn-rename"); if (i) { i.value = ${JSON.stringify(to)}; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return false } return /已重命名为|失败/.test(document.querySelector(".mdn-tree-status")?.textContent || "") })()`, 20000)
+    return cdp.waitFor(`(() => { const i = document.querySelector(".mdn-rename"); if (i) { i.value = ${JSON.stringify(to)}; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return false } return /已重命名为|失败/.test(document.querySelector(".mdn-tree-status")?.textContent || "") || location.href.split('#')[0] === ${JSON.stringify(siteUrl + to)} })()`, 20000)
   }
   // 输入与 Ctrl+S 用轮询条件发出并确认生效：改名后的单次求值可能落空，落空了下一轮补发
   const typeInEditor = (extra) => cdp.waitFor(`(() => { const ta = ${editor}; if (!ta || ta.value.endsWith(${JSON.stringify(extra)})) return !!ta; ta.value += ${JSON.stringify(extra)}; ta.dispatchEvent(new Event("input", { bubbles: true })); return false })()`, 8000)
@@ -834,6 +834,34 @@ try {
   check('隐藏项悬停提示原因', /隐藏文件/.test(await cdp.evaluate(`${node('.hidden.md')}.querySelector('.mdn-label').title`)))
   await clickLabel('[data-tool=allfiles]')
   check('眼睛关闭：隐藏项与非 Markdown 文件都不列', await cdp.waitFor(`!${node('.hidden.md')} && !${node('code.py')}`, 8000))
+  // 重命名当前打开的文件（#18，file://）：页面改不了地址栏里的路径，改名后 F5 会去打开旧路径。放在本节最后：改名会让页面整页跳转，上面的桩随旧文档消失
+  const pageState = async () => { try { return await cdp.evaluate('({ path: location.href.split("#")[0].slice(-22), mdn: !!document.getElementById("mdn"), cur: document.querySelector(".mdn-node.is-current .mdn-label")?.textContent || "", zz: [...document.querySelectorAll(".mdn-tree .mdn-label")].map((a) => a.textContent).filter((t) => t.startsWith("zz-")).join(" "), body: (document.body?.innerText || "").replace(/\\s+/g, " ").slice(0, 44) })') } catch { return '（取不到页面）' } } // 只作证据，取不到不影响后面的用例
+  const dialogSince = async (mark) => { await sleep(1500); const hit = cdp.events.slice(mark).find((m) => m.method === 'Page.javascriptDialogOpening'); if (!hit) return false; cdp.events.splice(cdp.events.indexOf(hit), 1); await cdp.send('Page.handleJavaScriptDialog', { accept: false }); return true } // 有对话框就选「留下」，后面的用例才跑得下去
+  try {
+    await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+    await cdp.waitFor('(document.querySelector(".mdn-tb-path")?.textContent || "") === "a.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("标题一")', 15000)
+    await edit()
+    const typed0 = await typeInEditor('UNSAVED-BEFORE-RENAME\n')
+    const mark = cdp.events.length
+    const renamed = await renameEntry('a.md', 'zz-moved.md')
+    const dialog = await dialogSince(mark)
+    const kept = await cdp.waitFor(`${editor} && ${editor}.value.includes("UNSAVED-BEFORE-RENAME")`, 3000)
+    const saved = kept && (await typeInEditor('TYPED-AFTER-RENAME\n')) && (await saveInEditor())
+    const landed = await cdp.waitFor(`location.href.split('#')[0] === ${JSON.stringify(siteUrl + 'zz-moved.md')} && !!document.querySelector('.mdn-doc h1')`, 20000)
+    await reloadPage()
+    const afterF5 = await cdp.waitFor(`!!document.getElementById("mdn") && (document.querySelector(".mdn-tb-path")?.textContent || "") === "zz-moved.md" && (document.querySelector(".mdn-node.is-current .mdn-label")?.textContent || "") === "zz-moved.md" && location.href.split('#')[0] === ${JSON.stringify(siteUrl + 'zz-moved.md')}`, 15000)
+    check('编辑稿未保存时重命名当前打开的文件：不弹「离开」确认、编辑稿不丢，Ctrl+S 后整页落到新路径，F5 显示改名后的文件', typed0 && renamed && !dialog && kept && saved && landed && afterF5, `改名=${renamed} 离开确认=${dialog} 编辑稿保留=${kept} 保存=${saved} 落到新路径=${landed} F5 后=${afterF5} 页面=${JSON.stringify(await pageState())}`)
+  } finally { if (!existsSync(join(site, 'a.md')) && existsSync(join(site, 'zz-moved.md'))) renameSync(join(site, 'zz-moved.md'), join(site, 'a.md')) }
+  // 没有编辑稿：改名后地址栏就是新路径，F5 回到改名后的文件
+  writeFileSync(join(site, 'zz-page.md'), aMd)
+  await open(siteUrl + 'zz-page.md')
+  await clickLabel('[data-tool=refresh]'); await hasFile('zz-page.md') // 整页打开后目录树来自标签页记忆：刚写入的文件要刷新才列出来
+  await cdp.evaluateInIsolated(extId, `(() => { globalThis.showDirectoryPicker = async () => ({ name: 'site', kind: 'directory', queryPermission: async () => 'granted', requestPermission: async () => 'granted', getFileHandle: async (n) => ({ name: n, kind: 'file', move: async () => {} }) }); return 'ok' })()`) // 这里只需要改名
+  const renamed2 = await renameEntry('zz-page.md', 'zz-page-2.md')
+  const landed2 = await cdp.waitFor(`location.href.split('#')[0] === ${JSON.stringify(siteUrl + 'zz-page-2.md')} && !!document.querySelector('.mdn-doc h1')`, 20000)
+  await reloadPage()
+  const afterF52 = await cdp.waitFor(`!!document.getElementById("mdn") && (document.querySelector(".mdn-tb-path")?.textContent || "") === "zz-page-2.md" && (document.querySelector(".mdn-node.is-current .mdn-label")?.textContent || "") === "zz-page-2.md" && location.href.split('#')[0] === ${JSON.stringify(siteUrl + 'zz-page-2.md')}`, 15000)
+  check('重命名当前打开的文件：地址栏换成新路径，F5 显示改名后的文件而不是「未找到文件」页', renamed2 && landed2 && afterF52, `改名=${renamed2} 落到新路径=${landed2} F5 后=${afterF52} 页面=${JSON.stringify(await pageState())}`)
   await cdp.navigate(`chrome-extension://${extId}/options/options.html`)
   await cdp.waitFor('document.querySelectorAll(".mdn-set-row").length > 20', 10000)
   check('选项页不再有「显示隐藏文件」（并入眼睛）', await cdp.evaluate('[...document.querySelectorAll(".mdn-set-row")].every(r => !/显示隐藏文件/.test(r.textContent))'))
