@@ -4,6 +4,7 @@
 import { bgList, bgRead } from '../shared/bg.js'
 import { saveSettings } from '../shared/settings.js'
 import { parseListing } from '../shared/listing.js'
+import { collectSearchFiles, searchHits, SEARCH_FILE_LIMIT, MATCH_LIMIT } from '../shared/search.js'
 import { buildToc } from '../shared/toc.js'
 import { t } from '../shared/i18n.js'
 import DOMPurify from 'dompurify'
@@ -15,7 +16,6 @@ import { moveDraft, dropDrafts } from './drafts.js'
 import { copyText } from '../shared/clipboard.js'
 import { dirname, parentDir, fileName, escapeHtml, isMdUrl, isTxtUrl, decodeSafe, toDirUrl, displayPath } from '../shared/util.js'
 
-const SEARCH_FILE_LIMIT = 2000
 const RESULT_LIMIT = 200
 const FS_MSG = { mismatch: 'ui_new_folder_mismatch', denied: 'ui_new_folder_denied', unsupported: 'ui_new_folder_unsupported' }
 // 所有侧栏 HTML 先经 DOMPurify 再挂到 DOM（不使用 innerHTML）
@@ -51,6 +51,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
         <button type="button" class="mdn-tool" data-tool="up">${icon('up')}</button>
       </div>
       <div class="mdn-search-row" hidden>${icon('search', 12)}<input type="search" class="mdn-search" placeholder="" spellcheck="false"><button type="button" class="mdn-search-clear" hidden>${icon('close', 10)}</button></div>
+      <div class="mdn-search-hint" role="status" hidden></div>
     </div>
     <div class="mdn-side-body">
       <div class="mdn-panel" data-panel="folder">
@@ -66,10 +67,12 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   const tools = Object.fromEntries([...el.querySelectorAll('.mdn-tool')].map((b) => [b.dataset.tool, b]))
   const outline = $('.mdn-outline'), results = $('[data-panel=results]')
   const searchRow = $('.mdn-search-row'), search = $('.mdn-search'), searchClear = $('.mdn-search-clear')
+  const searchHint = $('.mdn-search-hint')
   const tabs = [...el.querySelectorAll('.mdn-tab')], panels = [...el.querySelectorAll('.mdn-panel')]
   $('[data-tab=folder]').textContent = t('ui_tab_folder')
   $('[data-tab=outline]').textContent = t('ui_tab_outline')
   search.placeholder = t('ui_search_placeholder')
+  searchHint.textContent = t('ui_search_short')
   tools.up.title = t('ui_up')
   tools.refresh.title = t('ui_refresh')
   tools.newfolder.title = t('ui_new_folder')
@@ -399,9 +402,11 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     for (const b of tabs) b.classList.toggle('is-active', b.dataset.tab === (name === 'results' ? 'folder' : name))
   }
   tabs.forEach((b) => b.addEventListener('click', () => showPanel(b.dataset.tab)))
+  const updateSearchHint = () => { searchHint.hidden = !state.searchOpen || search.value.trim().length !== 1 }
   function setSearchOpen(open) {
     state.searchOpen = open
     searchRow.hidden = !open
+    updateSearchHint()
     tools.search.classList.toggle('is-on', open)
     if (open) { if (search.value.trim().length >= 2) showPanel('results'); search.focus() }
     else if (state.tab === 'results') showPanel(state.lastTab)
@@ -456,31 +461,13 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   }
 
   // ---------- 搜索 ----------
-  const matchAll = (text, q) => {
-    const hay = text.toLowerCase()
-    const needle = q.toLowerCase()
-    const out = []
-    let i = hay.indexOf(needle)
-    while (i >= 0 && out.length < 1000) { out.push(i); i = hay.indexOf(needle, i + needle.length) }
-    return out
-  }
+  const hitCount = (count, truncated) => truncated ? `${count}+` : String(count)
   const snippet = (text, at, q) => {
     const from = Math.max(0, at - 50), to = Math.min(text.length, at + q.length + 50)
     const s = text.slice(from, to).replace(/\s+/g, ' ')
     const at2 = s.toLowerCase().indexOf(q.toLowerCase())
     if (at2 < 0) return escapeHtml(s)
     return escapeHtml(s.slice(0, at2)) + '<mark>' + escapeHtml(s.slice(at2, at2 + q.length)) + '</mark>' + escapeHtml(s.slice(at2 + q.length))
-  }
-  async function collect(url, id, out) {
-    if (id !== state.searchId || out.length >= SEARCH_FILE_LIMIT) return
-    let entries
-    try { entries = await listDir(url) } catch { return }
-    if (id !== state.searchId) return
-    for (const e of entries) {
-      if (e.isDir) await collect(e.url, id, out)
-      else if (isMdLike(e)) out.push(e) // 只搜 Markdown / txt，显示全部文件时其他类型不读
-      if (out.length >= SEARCH_FILE_LIMIT) return
-    }
   }
   let debounce = 0
   search.addEventListener('input', () => { searchClear.hidden = !search.value; clearTimeout(debounce); debounce = setTimeout(onSearch, 250) })
@@ -495,30 +482,35 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   async function onSearch() {
     const q = search.value.trim()
     const id = ++state.searchId
+    updateSearchHint()
     if (q.length < 2) { setHtml(results, ''); if (state.tab === 'results') showPanel(state.lastTab); return }
     if (state.searchOpen) showPanel('results')
     setHtml(results, `<div class="mdn-results-count">${t('ui_searching')}</div>`)
-    const files = []
-    await collect(state.root, id, files)
+    const { files, truncated } = await collectSearchFiles(state.root, listDir, isMdLike, () => id !== state.searchId)
     if (id !== state.searchId) return
     const found = []
-    let total = 0
+    let total = 0, hitsLimited = false
     for (let i = 0; i < files.length; i += 8) {
       const batch = await Promise.all(files.slice(i, i + 8).map(async (f) => { try { return { f, text: await readFile(f.url) } } catch { return null } }))
       if (id !== state.searchId) return
       for (const r of batch) {
         if (!r) continue
-        const hits = matchAll(r.text, q)
-        if (!hits.length) continue
-        total += hits.length
-        found.push({ url: r.f.url, name: r.f.name, dir: decodeSafe(dirname(r.f.url)), count: hits.length, snips: hits.slice(0, 2).map((h) => snippet(r.text, h, q)) })
+        const hits = searchHits(r.text, q)
+        if (!hits.count) continue
+        total += hits.count
+        hitsLimited ||= hits.truncated
+        found.push({ url: r.f.url, name: r.f.name, dir: decodeSafe(dirname(r.f.url)), count: hits.count, truncated: hits.truncated, snips: hits.positions.map((h) => snippet(r.text, h, q)) })
       }
       setHtml(results, `<div class="mdn-results-count">${t('ui_search_progress', String(found.length), String(Math.min(i + 8, files.length)), String(files.length))}</div>`)
     }
     if (id !== state.searchId) return
     found.sort((a, b) => b.count - a.count)
-    setHtml(results, `<div class="mdn-results-count">${t('ui_search_done', String(found.length), String(total))}</div>` +
-      found.slice(0, RESULT_LIMIT).map((f) => `<a class="mdn-result" href="${escapeHtml(f.url)}#mdn-q=${encodeURIComponent(q)}"><div class="mdn-result-name">${escapeHtml(f.name)} <span class="mdn-result-count">${f.count}</span></div><div class="mdn-result-dir">${escapeHtml(f.dir)}</div>${f.snips.map((s) => `<div class="mdn-result-snip">${s}</div>`).join('')}</a>`).join(''))
+    const summary = [t('ui_search_done', String(found.length), hitCount(total, hitsLimited))]
+    if (truncated) summary.push(t('ui_search_scan_limit', String(SEARCH_FILE_LIMIT)))
+    if (hitsLimited) summary.push(t('ui_search_match_limit', String(MATCH_LIMIT)))
+    if (found.length > RESULT_LIMIT) summary.push(t('ui_search_result_limit', String(RESULT_LIMIT)))
+    setHtml(results, `<div class="mdn-results-count">${summary.map(escapeHtml).join('<br>')}</div>` +
+      found.slice(0, RESULT_LIMIT).map((f) => `<a class="mdn-result" href="${escapeHtml(f.url)}#mdn-q=${encodeURIComponent(q)}"><div class="mdn-result-name">${escapeHtml(f.name)} <span class="mdn-result-count">${hitCount(f.count, f.truncated)}</span></div><div class="mdn-result-dir">${escapeHtml(f.dir)}</div>${f.snips.map((s) => `<div class="mdn-result-snip">${s}</div>`).join('')}</a>`).join(''))
   }
 
   return {
