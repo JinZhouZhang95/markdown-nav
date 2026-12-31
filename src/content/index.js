@@ -115,6 +115,7 @@ async function boot() {
     shown = target.endsWith('/') ? 'folder' : 'doc'
     if (push) pushUrl(url)
     if (!target.startsWith(sidebar.getRoot())) await sidebar.setRoot(dirname(target))
+    if (target !== currentUrl) return // 换根期间已切到别的文件
     if (target.endsWith('/')) await renderFolder(target)
     else if (fileKind(target) === 'md' || fileKind(target) === 'txt') await showMarkdown(target, { keepScroll })
     else await showFile(target, fileKind(target))
@@ -124,6 +125,7 @@ async function boot() {
   const editInfo = (r) => ({ text: r.text, sha256: r.sha256, editBlock: r.editBlock, size: r.size })
   async function showMarkdown(url, { keepScroll = false } = {}) {
     const r = await bgRead(url)
+    if (url !== currentUrl) return // 读取期间已切到别的文件
     if (!r.ok) return navigateTo(url)
     page = { url, kind: fileKind(url), mode: 'render', ...editInfo(r) }
     await view.render(r.text, { keepScroll, title: fileName(url) || url, baseUrl: url })
@@ -141,6 +143,7 @@ async function boot() {
     if (k === 'html' && mode === 'preview') return view.showFrame(url, { sandbox: true, meta: 'html', modes: ['preview', 'source'], mode, title: fileName(url) })
     if (k === 'docx') return showDocx(url)
     const r = await bgRead(url)
+    if (url !== currentUrl) return // 读取期间已切到别的文件
     if (!r.ok) return navigateTo(url)
     if (looksBinary(r.text)) return view.showNotice(t('ui_binary_no_preview'), { url, href: url, label: t('ui_open'), meta: `binary · ${formatSize(r.size)}${r.truncated ? '+' : ''}`, title: fileName(url) })
     Object.assign(page, editInfo(r))
@@ -342,8 +345,12 @@ async function boot() {
         return
       }
       if (page.kind !== 'md' && page.kind !== 'txt') return
-      const r = await bgRead(currentUrl)
-      if (r.ok && r.text.replace(/\r\n?/g, '\n') !== view.getSource()) await view.render(r.text, { keepScroll: true, title: fileName(currentUrl), baseUrl: currentUrl })
+      const url = currentUrl
+      const r = await bgRead(url)
+      if (url !== currentUrl || !r.ok || r.text.replace(/\r\n?/g, '\n') === view.getSource()) return // 读取期间已切到别的文件，或磁盘上没有变化
+      Object.assign(page, editInfo(r)) // 编辑基于磁盘上的现状：文本、哈希、能否编辑随重绘一起更新
+      view.setEditable(editability())
+      await view.render(r.text, { keepScroll: true, title: fileName(url), baseUrl: url })
     }, settings.refreshMs)
   }
 }
