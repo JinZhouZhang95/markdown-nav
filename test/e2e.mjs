@@ -183,6 +183,19 @@ try {
   releaseSlow()
   const shownAlone = await cdp.waitFor(onB, 10000)
   check('读取期间切到别的文件：晚到的响应不盖掉当前文件（标题栏与正文仍是后点的 a.md）', reading && switched && states.length === 1 && states[0] === 'a.md / a.md 正文' && readingAlone && shownAlone, `放行后依次看到：${states.join(' → ')}；对照（停在 b.md 上放行）：${shownAlone ? '显示 b.md' : '没显示 b.md'}；请求扣住=${reading}/${readingAlone}，已切到 a.md=${switched}`)
+  // 晚到的响应被丢弃后，openUrl 的后半段（滚动、高亮）也不该跟着做：否则目录树标着 b.md、正文却是 a.md，滚动位置还被清零
+  const readingTail = await openSlow()
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  const switchedTail = await cdp.waitFor(onA, 10000)
+  await cdp.evaluate(`(() => { const main = document.querySelector('.mdn-main'); const cur = () => document.querySelector('.mdn-tree .mdn-node.is-current')?.dataset.url || ''; window.__mdnOff = 0; window.__mdnMinTop = Infinity; main.addEventListener('scroll', () => { window.__mdnMinTop = Math.min(window.__mdnMinTop, main.scrollTop) }); new MutationObserver(() => { if (!cur().endsWith('/a.md')) window.__mdnOff++ }).observe(document.querySelector('.mdn-tree'), { attributes: true, childList: true, subtree: true, attributeFilter: ['class'] }); main.scrollTop = 200 })()`)
+  await sleep(200) // 等「滚到 200」自己的 scroll 事件发完再开始记
+  await cdp.evaluate('window.__mdnMinTop = document.querySelector(".mdn-main").scrollTop')
+  const top0 = await cdp.evaluate('document.querySelector(".mdn-main").scrollTop')
+  releaseSlow()
+  await sleep(1500)
+  const tail = await cdp.evaluate('({ off: window.__mdnOff, minTop: window.__mdnMinTop, cur: document.querySelector(".mdn-tree .mdn-node.is-current")?.dataset.url || "", top: document.querySelector(".mdn-main").scrollTop })')
+  check('读取期间切到别的文件：晚到的响应丢弃后，目录树仍标着 a.md，滚动位置不变', readingTail && switchedTail && top0 > 0 && tail.off === 0 && tail.top === top0 && tail.minTop === top0, `滚动前=${top0}，放行后高亮离开 a.md 的次数=${tail.off}，当前高亮=${tail.cur.split('/').pop()}，位置=${tail.top}，最低=${tail.minTop}`)
+
   // 回到 a.md：后面的用例从这个文件开始
   await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
   await cdp.waitFor(onA, 10000)
