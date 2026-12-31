@@ -121,6 +121,7 @@ async function boot() {
     if (target.endsWith('/')) await renderFolder(target)
     else if (fileKind(target) === 'md' || (fileKind(target) === 'txt' && settings.renderTxt)) await showMarkdown(target, { keepScroll })
     else await showFile(target, fileKind(target))
+    if (target !== currentUrl) return // 读取期间已切到别的文件：后面的滚动与高亮也不做
     const frag = parseHash(location.protocol === 'file:' ? routeHash(url) : '#' + (url.split('#')[1] || ''))
     if (scroll != null || !(frag.q || (frag.heading && view.doc.getElementById(frag.heading)))) view.main.scrollTop = scroll ?? 0
     await sidebar.reveal(target)
