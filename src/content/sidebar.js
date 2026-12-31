@@ -235,13 +235,13 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     if (sel.id === 'newfolder') return startCreateFolder(e.url)
     if (sel.id !== 'delete') return
     // 删除不能撤销：菜单内确认（按住 Shift 点选跳过，同 pi-web）
-    if (!sel.shiftKey && !(await openQuestion({ heading: t('ui_delete_heading', [e.name]), headingTitle: displayPath(e.url), notes: [t(e.isDir ? 'ui_delete_folder_note' : 'ui_delete_note')], confirmLabel: t('ui_delete'), cancelLabel: t('ui_cancel_edit'), anchor }))) return
+    if (!sel.shiftKey && !(await openQuestion({ heading: t('ui_delete_heading', e.name), headingTitle: displayPath(e.url), notes: [t(e.isDir ? 'ui_delete_folder_note' : 'ui_delete_note')], confirmLabel: t('ui_delete'), cancelLabel: t('ui_cancel_edit'), anchor }))) return
     try { await removeEntry(state.root, e.url) } catch (err) { return showStatus(`${t('ui_move_failed')}：${errMsg(err)}`) }
     dropDrafts(e.url)
     state.cache.delete(parentOf(e.url))
     onEntryDeleted?.(e.url)
     await load(parentOf(e.url))
-    showStatus(t('ui_deleted', [e.name]))
+    showStatus(t('ui_deleted', e.name))
   }
   // 新建文件夹：授权（首次弹对话框选中根目录）→ 在 dirUrl 列表顶显示内联输入 → 回车创建，Esc 取消，失焦提交（同 pi-web）
   async function startCreateFolder(dirUrl) {
@@ -304,7 +304,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     let to
     try { to = await moveEntry(state.root, url, name) } catch (e) { return showStatus(`${t('ui_move_failed')}：${errMsg(e)}`) }
     await afterMove(url, to)
-    showStatus(t('ui_renamed_to', [name]), { undo: () => undoRename(url, to) })
+    showStatus(t('ui_renamed_to', name), { undo: () => undoRename(url, to) })
   }
   async function undoRename(from, to) {
     try { await moveEntry(state.root, to, fileName(from) || decodeSafe(from.split('/').filter(Boolean).pop())) } catch (e) { return showStatus(`${t('ui_move_failed')}：${errMsg(e)}`) }
@@ -504,11 +504,11 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
         total += hits.length
         found.push({ url: r.f.url, name: r.f.name, dir: decodeSafe(dirname(r.f.url)), count: hits.length, snips: hits.slice(0, 2).map((h) => snippet(r.text, h, q)) })
       }
-      setHtml(results, `<div class="mdn-results-count">${t('ui_search_progress', [String(found.length), String(Math.min(i + 8, files.length)), String(files.length)])}</div>`)
+      setHtml(results, `<div class="mdn-results-count">${t('ui_search_progress', String(found.length), String(Math.min(i + 8, files.length)), String(files.length))}</div>`)
     }
     if (id !== state.searchId) return
     found.sort((a, b) => b.count - a.count)
-    setHtml(results, `<div class="mdn-results-count">${t('ui_search_done', [String(found.length), String(total)])}</div>` +
+    setHtml(results, `<div class="mdn-results-count">${t('ui_search_done', String(found.length), String(total))}</div>` +
       found.slice(0, RESULT_LIMIT).map((f) => `<a class="mdn-result" href="${escapeHtml(f.url)}#mdn-q=${encodeURIComponent(q)}"><div class="mdn-result-name">${escapeHtml(f.name)} <span class="mdn-result-count">${f.count}</span></div><div class="mdn-result-dir">${escapeHtml(f.dir)}</div>${f.snips.map((s) => `<div class="mdn-result-snip">${s}</div>`).join('')}</a>`).join(''))
   }
 

@@ -209,7 +209,7 @@ async function boot() {
     if (page.kind === 'md' || page.kind === 'txt') await showMarkdown(page.url)
     else await showFile(page.url, page.kind)
   }
-  const confirmDiscard = () => { const d = getDraft(page.url); return !isDirty(d) || confirm(t('ui_discard_edit', [fileName(page.url) || page.url])) }
+  const confirmDiscard = () => { const d = getDraft(page.url); return !isDirty(d) || confirm(t('ui_discard_edit', fileName(page.url) || page.url)) }
   async function cancelEditing() {
     if (confirmDiscard()) await finishEditing()
   }

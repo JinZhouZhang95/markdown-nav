@@ -85,7 +85,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
   }
   // ---------- 就地编辑（同 pi-web）：textarea 盖在编辑稿上，标题栏换成「取消 | 保存」，磁盘上的文件变过则给提示条 ----------
   function showEditor({ url, text, wrap = false, focus = false, meta = '' }) {
-    editor = createEditor({ url, text, wrap, label: t('ui_editor_label', [fileName(url) || url]), onSave: () => onMode?.('save') })
+    editor = createEditor({ url, text, wrap, label: t('ui_editor_label', fileName(url) || url), onSave: () => onMode?.('save') })
     doc.replaceChildren(editor.el)
     main.classList.add('is-editing')
     btn('edit').hidden = true
@@ -118,7 +118,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     if (changedOnDisk) {
       setHtml(noticeEl, `<span>${escapeHtml(t('ui_changed_on_disk'))}</span><div class="mdn-modes"><button type="button" class="mdn-mode" data-edit-act="reload">${escapeHtml(t('ui_reload_from_disk'))}</button><button type="button" class="mdn-mode" data-edit-act="copy">${escapeHtml(t(copied ? 'ui_copied' : 'ui_copy_text'))}</button></div>`)
     } else {
-      setHtml(noticeEl, `<span>${escapeHtml(t('ui_save_failed', [saveError]))}</span>`)
+      setHtml(noticeEl, `<span>${escapeHtml(t('ui_save_failed', saveError))}</span>`)
     }
   }
   function setEditState(patch) {
