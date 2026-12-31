@@ -86,7 +86,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
   // ---------- 就地编辑（同 pi-web）：textarea 盖在编辑稿上，标题栏换成「取消 | 保存」，磁盘上的文件变过则给提示条 ----------
   function showEditor({ url, text, wrap = false, focus = false, meta = '' }) {
     editor = createEditor({ url, text, wrap, label: t('ui_editor_label', [fileName(url) || url]), onSave: () => onMode?.('save') })
-    doc.className = 'mdn-doc is-plain'
     doc.replaceChildren(editor.el)
     main.classList.add('is-editing')
     btn('edit').hidden = true
@@ -104,7 +103,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     main.classList.remove('is-editing')
     noticeEl.hidden = true
     btn('outline').hidden = !sidebar
-    btn('edit').hidden = true
   }
   // 编辑中标题栏的「取消 | 保存」：保存中有「正在保存…」，磁盘文件变过时禁用；有未保存改动时高亮
   function renderEditModes() {
@@ -271,7 +269,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
       const pre = document.createElement('pre')
       pre.className = 'mdn-raw'
       pre.textContent = source
-      doc.className = 'mdn-doc is-plain'
       doc.replaceChildren(pre)
     } else {
       const r = await renderer.render(source, settings)
@@ -338,7 +335,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     code.className = isKnownLang(lang) ? `hljs language-${lang}` : 'hljs'
     setHtml(code, highlightSource(text, lang))
     pre.append(code)
-    doc.className = 'mdn-doc is-plain'
     doc.replaceChildren(pre)
     postprocess()
     finishPage({ url, meta: `${langName(lang)} · ${linesOf(text)} ${t('ui_lines')} · ${sizeOf(text)}`, modes, mode, title })
@@ -350,7 +346,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     f.src = url
     f.title = title || fileName(url) || url
     if (sandbox) f.setAttribute('sandbox', HTML_SANDBOX)
-    doc.className = 'mdn-doc is-plain'
     doc.replaceChildren(f)
     finishPage({ url, meta, modes, mode, title })
   }
@@ -371,7 +366,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
       m.src = url
       wrap.append(m)
     }
-    doc.className = 'mdn-doc is-plain'
     doc.replaceChildren(wrap)
     finishPage({ url, meta, title })
   }
@@ -379,7 +373,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
   function showHtml(html, { url, meta = '', title = '' } = {}) {
     setHtml(doc, html)
     absolutize(doc, url)
-    doc.className = 'mdn-doc'
     postprocess()
     finishPage({ url, meta, title })
   }
@@ -399,7 +392,6 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
       a.textContent = label || t('ui_open')
       div.append(a)
     }
-    doc.className = 'mdn-doc is-plain'
     doc.replaceChildren(div)
     finishPage({ url, meta, title })
   }

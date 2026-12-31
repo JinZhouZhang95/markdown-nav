@@ -44,7 +44,7 @@ body.mdn-body { white-space: normal; }
 .mdn-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .mdn-main { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .mdn-doc { padding: 24px 32px 80px; word-wrap: break-word; }
-.mdn-doc.is-plain { padding: 0; }
+.mdn-doc:has(> .mdn-raw, > .mdn-src, > .mdn-editor, > .mdn-frame, > .mdn-media, > .mdn-notice) { padding: 0; } /* 贴边的视图：内边距由内容决定，换视图的代码不用管类名 */
 .mdn-icon { display: block; flex: none; }
 .mdn-row-icon { display: inline-flex; color: var(--muted); flex: none; }
 .mdn-node.is-dir > .mdn-row .mdn-row-icon { color: var(--fg); }

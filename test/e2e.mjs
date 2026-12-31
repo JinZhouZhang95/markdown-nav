@@ -373,6 +373,34 @@ try {
   }
   const typeEditor = (extra) => cdp.evaluate(`(() => { const ta = ${editor}; ta.value += ${JSON.stringify(extra)}; ta.dispatchEvent(new Event("input", { bubbles: true })) })()`)
   check('文本文件显示编辑键且可用', await cdp.evaluate('!document.querySelector("[data-act=edit]").hidden && !document.querySelector("[data-act=edit]").disabled'))
+  // 标题栏开关与「眼睛」改的是设置，设置变化会重绘正文：重绘后编辑键必须还在，渲染视图的内边距必须不变
+  const editKey = '(() => { const b = document.querySelector("[data-act=edit]"); return !!b && !b.hidden && !b.disabled })()'
+  const docPad = 'getComputedStyle(document.querySelector(".mdn-doc")).paddingTop'
+  const pad0 = await cdp.evaluate(docPad)
+  const toggle = async (sel, ready) => { await clickLabel(sel); return cdp.waitFor(ready, 10000) }
+  const stillEditable = async () => (await cdp.evaluate(editKey)) && (await cdp.evaluate(docPad)) === pad0
+  const padInfo = async () => `edit=${await cdp.evaluate('!document.querySelector("[data-act=edit]").hidden')} pad=${await cdp.evaluate(docPad)} (打开时 ${pad0})`
+  check('切到「源码」后编辑键仍可用', await toggle('.mdn-mode[data-mode="source"]', '!!document.querySelector(".mdn-raw")') && (await cdp.evaluate(editKey)))
+  check('切回「渲染」后编辑键仍可用，正文内边距不变', await toggle('.mdn-mode[data-mode="render"]', '!!document.querySelector(".mdn-doc h1")') && (await stillEditable()), await padInfo())
+  const themeF = await cdp.evaluate('document.documentElement.dataset.theme')
+  check('切换主题后编辑键仍可用', await toggle('[data-act="theme"]', `document.documentElement.dataset.theme !== ${JSON.stringify(themeF)}`) && (await stillEditable()), await padInfo())
+  for (let now = await cdp.evaluate('document.documentElement.dataset.theme'); now !== themeF; now = await cdp.evaluate('document.documentElement.dataset.theme')) {
+    await clickLabel('[data-act="theme"]')
+    await cdp.waitFor(`document.documentElement.dataset.theme !== ${JSON.stringify(now)}`, 10000)
+  }
+  check('切换代码换行后编辑键仍可用', await toggle('[data-act="wrap"]', 'document.getElementById("mdn").classList.contains("mdn-wrap-code")') && (await stillEditable()), await padInfo())
+  await toggle('[data-act="wrap"]', '!document.getElementById("mdn").classList.contains("mdn-wrap-code")')
+  check('隐藏侧栏后编辑键仍可用', await toggle('[data-act="sidebar"]', 'document.getElementById("mdn").classList.contains("mdn-no-side")') && (await stillEditable()), await padInfo())
+  await toggle('[data-act="sidebar"]', '!document.getElementById("mdn").classList.contains("mdn-no-side")')
+  check('切换「眼睛」（显示全部文件）后编辑键仍可用', await toggle('[data-tool="allfiles"]', '!!document.querySelector("[data-tool=allfiles].is-on")') && (await hasFile('code.py')) && (await stillEditable()), await padInfo())
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/code.py"]')
+  const srcShown = await cdp.waitFor('!!document.querySelector(".mdn-src")', 10000)
+  await cdp.evaluate('document.querySelector(\'.mdn-tree .mdn-node.is-dir[data-url$="/sub/"] > .mdn-row .mdn-label\').dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }))')
+  check('看过源码文件后打开目录索引页：目录页内边距不变', srcShown && await cdp.waitFor('!!document.querySelector(".mdn-folder")', 10000) && (await cdp.evaluate(docPad)) === pad0, await padInfo())
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  await cdp.waitFor('!!document.querySelector(".mdn-doc h1")', 10000)
+  await toggle('[data-tool="allfiles"]', '!document.querySelector("[data-tool=allfiles].is-on")')
+  await cdp.waitFor(`!${'[...document.querySelectorAll(".mdn-tree .mdn-label")].some(a => /\\.(py|png|pdf|bin)$/.test(a.textContent))'}`, 10000)
   await edit()
   check('点编辑：编辑器出现并聚焦，标题栏换成「取消 | 保存」，编辑键隐藏', await cdp.evaluate(`${editor} === document.activeElement && !!document.querySelector('.mdn-mode[data-mode="cancel"]') && !!document.querySelector('.mdn-mode[data-mode="save"]') && document.querySelector('[data-act=edit]').hidden && !document.querySelector('.mdn-mode[data-mode="render"]')`))
   check('编辑器文本为原文（LF、无 BOM）', (await cdp.evaluate(`${editor}.value`)) === aText)
