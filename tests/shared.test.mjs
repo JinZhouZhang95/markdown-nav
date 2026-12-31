@@ -111,7 +111,7 @@ test('util: 目录与文件名', () => {
 
 test('toDirUrl: Windows 路径 / UNC / URL / 相对路径 / 非法', () => {
   assert.equal(toDirUrl('E:\\docs\\我的 文件', 'file:///x/'), 'file:///E:/docs/%E6%88%91%E7%9A%84%20%E6%96%87%E4%BB%B6/')
-  assert.equal(toDirUrl('e:/a/b/', 'file:///x/'), 'file:///e:/a/b/')
+  assert.equal(toDirUrl('e:/a/b/', 'file:///x/'), 'file:///E:/a/b/') // 盘符统一成大写：Edge 打开 file:// 地址时就是这么规范的
   assert.equal(toDirUrl('\\\\srv\\share\\dir', 'file:///x/'), 'file://srv/share/dir/')
   assert.equal(toDirUrl('file:///E:/x', 'file:///x/'), 'file:///E:/x/')
   assert.equal(toDirUrl('http://h/x?y=1', 'file:///x/'), 'http://h/x/')

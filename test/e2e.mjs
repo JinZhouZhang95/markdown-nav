@@ -524,8 +524,9 @@ try {
 
   // 根目录输入框里的路径大小写与磁盘不同（目录 site 写成 SITE）：Windows 的文件系统不分大小写，是同一个目录，新建文件夹和编辑保存都要照常可用。
   // 桩句柄的名字是磁盘上的大小写，同目录选择对话框给出来的句柄
+  const typeRootValue = (value) => cdp.evaluate(`(() => { const i = document.querySelector(".mdn-root-input"); i.focus(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()`) // 改根成功时输入框失焦并显示新根的路径；失败时保留输入的原文
   const typeRoot = async (value, url) => { // 目录树的条目换成新根下的 = 改根完成
-    await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-root-input"); i.focus(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()`)
+    await typeRootValue(value)
     return cdp.waitFor(`document.querySelector(".mdn-tree .mdn-node")?.dataset.url.startsWith(${JSON.stringify(url)})`, 10000)
   }
   const caseRoot = await typeRoot(winRoot.replace(/site\\$/, 'SITE\\'), siteUrl.replace(/site\/$/, 'SITE/'))
@@ -556,6 +557,15 @@ try {
   if (await cdp.evaluate(`!!${caseEditor}`)) await cdp.evaluate(`(() => { const ta = ${caseEditor}; ta.value = ${JSON.stringify(editableText(caseMd.toString('utf8')))}; ta.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('.mdn-mode[data-mode=cancel]').click() })()`)
   await cdp.waitFor(`!${caseEditor}`, 8000)
   await cdp.evaluateInIsolated(extId, `globalThis.__mdnFakeHandle.made.length = ${JSON.parse(made0).length}`)
+  await typeRoot(winRoot, siteUrl)
+
+  // 根目录的盘符写成小写：Edge 打开 file:// 地址时把盘符规范成大写，目录页按帧地址回报，根目录也要是这个拼写才对得上
+  await typeRootValue(winRoot + 'sub') // 先离开 site：改根失败时树上不会出现 site 自己的条目
+  const rootShows = (path) => cdp.waitFor(`document.querySelector(".mdn-root-input")?.value === ${JSON.stringify(path)}`, 10000)
+  const leftSite = await rootShows(winRoot + 'sub\\')
+  await typeRootValue(winRoot[0].toLowerCase() + winRoot.slice(1))
+  const lowerChanged = await rootShows(winRoot) && await cdp.waitFor(`[...document.querySelectorAll(".mdn-tree .mdn-node")].some(n => n.dataset.url === ${JSON.stringify(siteUrl + 'a.md')})`, 10000)
+  check('根目录盘符写成小写：改根成功，目录照常列出', leftSite && lowerChanged, `left site=${leftSite} root shows=${lowerChanged} root=${await rootHref()} status=${JSON.stringify(await text('.mdn-tree-status'))}`)
   await typeRoot(winRoot, siteUrl)
 
   // 12. 就地编辑（file://；沿用上面的目录句柄桩，桩里的文件字节与磁盘一致；确认对话框用 CDP 接受）
