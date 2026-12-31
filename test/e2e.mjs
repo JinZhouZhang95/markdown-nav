@@ -522,6 +522,42 @@ try {
   await cdp.evaluateInIsolated(extId, `globalThis.__mdnFakeHandle.made.length = ${JSON.parse(made0).length}`) // 没拦住时桩多记了创建：恢复，后面的用例仍从只建过「新建 folder」开始
   await cdp.evaluate('(() => { document.querySelector(".mdn-newfolder-input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); const s = document.querySelector(".mdn-search"); s.focus(); s.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(\'.mdn-tab[data-tab="folder"]\').click() })()') // 收起搜索、回到文件夹面板：上面的检查成败都不影响后面的用例
 
+  // 根目录输入框里的路径大小写与磁盘不同（目录 site 写成 SITE）：Windows 的文件系统不分大小写，是同一个目录，新建文件夹和编辑保存都要照常可用。
+  // 桩句柄的名字是磁盘上的大小写，同目录选择对话框给出来的句柄
+  const typeRoot = async (value, url) => { // 目录树的条目换成新根下的 = 改根完成
+    await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-root-input"); i.focus(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()`)
+    return cdp.waitFor(`document.querySelector(".mdn-tree .mdn-node")?.dataset.url.startsWith(${JSON.stringify(url)})`, 10000)
+  }
+  const caseRoot = await typeRoot(winRoot.replace(/site\\$/, 'SITE\\'), siteUrl.replace(/site\/$/, 'SITE/'))
+  await clickLabel('[data-tool=newfolder]')
+  const caseInput = await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input")', 8000)
+  let caseMade = made0
+  if (caseInput) {
+    await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "case-folder"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
+    for (let i = 0; i < 80 && caseMade === made0; i++) { caseMade = await madeJson(); if (caseMade === made0) await sleep(100) }
+  }
+  check('根目录大小写与磁盘不同：新建文件夹照常可用', caseRoot && caseInput && caseMade === JSON.stringify([...JSON.parse(made0), 'case-folder']), `root changed=${caseRoot} input shown=${caseInput} made=${caseMade} root=${await rootHref()} status=${JSON.stringify(await text('.mdn-tree-status'))}`)
+  // 编辑保存：桩里 a.md 的字节与磁盘一致，保存时哈希才对得上
+  const caseMd = readFileSync(join(site, 'a.md'))
+  await cdp.evaluateInIsolated(extId, `(() => { const saved = []; globalThis.__mdnCaseSaved = saved; globalThis.__mdnFakeHandle.getFileHandle = async (n) => ({ name: n, getFile: async () => new File([Uint8Array.from(atob(${JSON.stringify(caseMd.toString('base64'))}), (c) => c.charCodeAt(0))], n), createWritable: async () => ({ write: async () => {}, close: async () => saved.push(n), abort: async () => {} }) }); return 'ok' })()`)
+  const caseEditor = 'document.querySelector("textarea.mdn-editor")'
+  await clickLabel('[data-act=edit]')
+  const caseOpened = await cdp.waitFor(`!!${caseEditor}`, 8000)
+  if (caseOpened) {
+    await cdp.evaluate(`(() => { const ta = ${caseEditor}; ta.value += "\\n改动\\n"; ta.dispatchEvent(new Event("input", { bubbles: true })) })()`)
+    await cdp.evaluate(`(() => { const ta = ${caseEditor}; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })) })()`)
+  }
+  const caseSaved = caseOpened && await cdp.waitFor(`!${caseEditor}`, 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnCaseSaved')) === '["a.md"]'
+  const caseKeyBack = caseSaved && await cdp.waitFor('!document.querySelector("[data-act=edit]").hidden && !document.querySelector("[data-act=edit]").disabled', 8000)
+  if (caseKeyBack) await clickLabel('[data-act=edit]')
+  const caseAgain = caseKeyBack && await cdp.waitFor(`!!${caseEditor}`, 8000)
+  check('根目录大小写与磁盘不同：编辑后照常可以保存，保存后还能再编辑', caseOpened && caseSaved && caseAgain, `editor opened=${caseOpened} saved=${caseSaved} edit key back=${caseKeyBack} edits again=${caseAgain} notice=${JSON.stringify(await text('.mdn-editor-notice'))} status=${JSON.stringify(await text('.mdn-tree-status'))}`)
+  // 恢复：还开着编辑器（没保存成）就先把编辑稿改回原文再取消，否则会弹放弃确认；根目录改回磁盘上的大小写；桩的记录复原
+  if (await cdp.evaluate(`!!${caseEditor}`)) await cdp.evaluate(`(() => { const ta = ${caseEditor}; ta.value = ${JSON.stringify(editableText(caseMd.toString('utf8')))}; ta.dispatchEvent(new Event("input", { bubbles: true })); document.querySelector('.mdn-mode[data-mode=cancel]').click() })()`)
+  await cdp.waitFor(`!${caseEditor}`, 8000)
+  await cdp.evaluateInIsolated(extId, `globalThis.__mdnFakeHandle.made.length = ${JSON.parse(made0).length}`)
+  await typeRoot(winRoot, siteUrl)
+
   // 12. 就地编辑（file://；沿用上面的目录句柄桩，桩里的文件字节与磁盘一致；确认对话框用 CDP 接受）
   log('--- edit')
   const aMd = readFileSync(join(site, 'a.md'))
