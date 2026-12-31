@@ -85,8 +85,8 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     btn('edit').title = t(info.editable ? 'ui_edit' : NOT_EDITABLE[info.reason])
   }
   // ---------- 就地编辑（同 pi-web）：textarea 盖在编辑稿上，标题栏换成「取消 | 保存」，磁盘上的文件变过则给提示条 ----------
-  function showEditor({ url, text, wrap = false, focus = false, meta = '' }) {
-    editor = createEditor({ url, text, wrap, label: t('ui_editor_label', fileName(url) || url), onSave: () => onMode?.('save') })
+  function showEditor({ url, draft, text, wrap = false, focus = false, meta = '' }) {
+    editor = createEditor({ draft, text, wrap, label: t('ui_editor_label', fileName(url) || url), onSave: () => onMode?.('save') })
     doc.replaceChildren(editor.el)
     main.classList.add('is-editing')
     btn('edit').hidden = true

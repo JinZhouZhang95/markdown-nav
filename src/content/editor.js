@@ -4,17 +4,17 @@ import { detectIndentUnit, indentEdit } from '../shared/text-edit.js'
 import { setDraftText } from './drafts.js'
 
 // 用浏览器的编辑命令做替换（textarea 自身的撤销能收回），命令被拒时退回 setRangeText
-function applyTextareaEdit(ta, url, edit) {
+function applyTextareaEdit(ta, draft, edit) {
   ta.setSelectionRange(edit.start, edit.end)
   const inserted = edit.text === '' ? document.execCommand('delete') : document.execCommand('insertText', false, edit.text)
   if (!inserted) {
     ta.setRangeText(edit.text, edit.start, edit.end, 'end')
-    setDraftText(url, ta.value)
+    setDraftText(draft, ta.value)
   }
   ta.setSelectionRange(edit.selectionStart, edit.selectionEnd)
 }
 
-export function createEditor({ url, text, wrap, label, onSave }) {
+export function createEditor({ draft, text, wrap, label, onSave }) {
   const ta = document.createElement('textarea')
   ta.className = 'mdn-editor' + (wrap ? ' is-wrapped' : '')
   ta.setAttribute('wrap', wrap ? 'soft' : 'off')
@@ -27,7 +27,7 @@ export function createEditor({ url, text, wrap, label, onSave }) {
   const unit = detectIndentUnit(text)
   let tabReleased = false
   ta.addEventListener('focus', () => { tabReleased = false })
-  ta.addEventListener('input', () => setDraftText(url, ta.value))
+  ta.addEventListener('input', () => setDraftText(draft, ta.value))
   ta.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return
     if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 's') { ev.preventDefault(); onSave(); return }
@@ -35,7 +35,7 @@ export function createEditor({ url, text, wrap, label, onSave }) {
     if (ev.key !== 'Tab' || ev.metaKey || ev.ctrlKey || ev.altKey || tabReleased) return
     ev.preventDefault()
     const edit = indentEdit(ta.value, ta.selectionStart, ta.selectionEnd, unit, ev.shiftKey)
-    if (edit) applyTextareaEdit(ta, url, edit)
+    if (edit) applyTextareaEdit(ta, draft, edit)
   })
   return {
     el: ta,

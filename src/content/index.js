@@ -195,15 +195,15 @@ async function boot() {
       return
     }
     const text = editableText(p.text)
-    startDraft(p.url, { text, base: p.sha256, returnMode: p.mode })
-    view.showEditor({ url: p.url, text, wrap: settings.codeWrap, focus: true })
+    const draft = startDraft(p.url, { text, base: p.sha256, returnMode: p.mode })
+    view.showEditor({ url: p.url, draft, text, wrap: settings.codeWrap, focus: true })
   }
   // 打开的文件还有未结束的编辑稿：继续编辑；磁盘上的文件已不是编辑开始时那份则提示
   function resumeEditing() {
     const d = getDraft(page.url)
     if (!d) return
     if (page.sha256 && page.sha256 !== d.base) d.conflict = true
-    view.showEditor({ url: page.url, text: d.text, wrap: settings.codeWrap, focus: false })
+    view.showEditor({ url: page.url, draft: d, text: d.text, wrap: settings.codeWrap, focus: false })
     view.setEditState({ dirty: isDirty(d), changedOnDisk: d.conflict })
   }
   // 结束编辑：丢弃编辑稿，按编辑前的模式重新显示（重新读盘）
@@ -257,8 +257,8 @@ async function boot() {
     if (!r.ok || draftAt(p.url, revision)?.text !== text) return // 读取期间又有输入或读失败：编辑稿保持原样
     Object.assign(p, editInfo(r))
     if (!editability().editable) return finishEditing()
-    startDraft(p.url, { text: editableText(r.text), base: r.sha256, returnMode: d.returnMode })
-    view.showEditor({ url: p.url, text: editableText(r.text), wrap: settings.codeWrap, focus: true })
+    const next = startDraft(p.url, { text: editableText(r.text), base: r.sha256, returnMode: d.returnMode })
+    view.showEditor({ url: p.url, draft: next, text: next.text, wrap: settings.codeWrap, focus: true })
   }
 
   // 目录树里重命名了条目：当前文件在其中，地址（含 file:// 的 hash 路由）与标题栏路径跟着改
