@@ -365,6 +365,7 @@ try {
   await cdp.navigate('about:blank')
   await go(siteUrl + 'a.md#mdn=' + siteUrl + 'sub/c.md')
   await cdp.waitFor('!!document.querySelector(".mdn-tree .mdn-node")', 15000)
+  await cdp.waitFor('document.title === "c.md"', 15000) // 目录树先于正文出来，机器负载高时标题会晚几毫秒才写入：等到它再断言，等不到仍失败
   check('file:// 打开带 hash 路由的地址：还原当前文件，根为地址栏文件所在目录', (await cdp.evaluate('document.title')) === 'c.md' && (await text('.mdn-tb-path')) === 'sub/c.md' && (await rootHref()) === winRoot, `${await cdp.evaluate('document.title')} | ${await text('.mdn-tb-path')} | ${await rootHref()}`)
   // 根目录规则：整页打开（含 F5）后，根 = 地址栏文件所在目录，也就是打开文件时设置的那个。页内切到子目录文件、会话中改过根目录都不改变它
   const fixturesRoot = winRoot.slice(0, -'site\\'.length)
