@@ -83,7 +83,7 @@ export function toDirUrl(input, base) {
     }
     if (/^[a-zA-Z]:[\\/]/.test(s) || /^\\\\/.test(s)) {
       const unc = /^\\\\/.test(s)
-      const parts = s.split(/[\\/]/).filter(Boolean).map((p, i) => (!unc && i === 0 && /^[a-zA-Z]:$/.test(p) ? p : encodeURIComponent(p))) // 盘符冒号不编码
+      const parts = s.split(/[\\/]/).filter(Boolean).map((p, i) => (!unc && i === 0 && /^[a-zA-Z]:$/.test(p) ? p.toUpperCase() : encodeURIComponent(p))) // 盘符冒号不编码；盘符统一成大写：Edge 打开 file:// 地址时把盘符规范成大写，目录页按帧地址回报，根目录要和它对得上
       return (unc ? 'file://' : 'file:///') + parts.join('/') + '/'
     }
     const u = new URL(s, base)
