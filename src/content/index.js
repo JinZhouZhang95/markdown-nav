@@ -102,14 +102,16 @@ async function boot() {
     const r = parseHash(location.hash)
     const target = r.url || location.href.split('#')[0]
     if (target === currentUrl) { if (r.heading) view.scrollToHeading(r.heading); return }
-    const scroll = location.protocol === 'file:' ? (scrollMemo.get(location.hash) ?? 0) : (ev.state?.mdnScroll ?? 0)
+    // scroll：历史导航要恢复的滚动位置，没有记录就不传
+    const scroll = location.protocol === 'file:' ? scrollMemo.get(location.hash) : ev.state?.mdnScroll
     openUrl(withFrag(target, r), { push: false, scroll })
   }
   addEventListener('popstate', onHistory)
   addEventListener('hashchange', onHistory)
 
   // ---------- 页内切换：读文件 → 渲染完成后一次性替换正文 → 更新地址，整页不刷新 ----------
-  async function openUrl(url, { push = true, scroll = 0, keepScroll = false } = {}) {
+  // scroll 为 null 时地址所指的标题或搜索高亮决定位置（render() 已滚到），否则滚到 scroll
+  async function openUrl(url, { push = true, scroll = null, keepScroll = false } = {}) {
     const target = url.split('#')[0]
     currentUrl = target
     shown = target.endsWith('/') ? 'folder' : 'doc'
@@ -119,7 +121,8 @@ async function boot() {
     if (target.endsWith('/')) await renderFolder(target)
     else if (fileKind(target) === 'md' || fileKind(target) === 'txt') await showMarkdown(target, { keepScroll })
     else await showFile(target, fileKind(target))
-    view.main.scrollTop = scroll
+    const frag = parseHash(location.protocol === 'file:' ? routeHash(url) : '#' + (url.split('#')[1] || ''))
+    if (scroll != null || !(frag.q || (frag.heading && view.doc.getElementById(frag.heading)))) view.main.scrollTop = scroll ?? 0
     await sidebar.reveal(target)
   }
   const editInfo = (r) => ({ text: r.text, sha256: r.sha256, editBlock: r.editBlock, size: r.size })
