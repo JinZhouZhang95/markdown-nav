@@ -167,7 +167,7 @@ try {
     return cdp.waitFor('/个文件，共/.test(document.querySelector(".mdn-results-count")?.textContent || "")', 15000)
   }
   try {
-    writeFileSync(bPath, bOrig.toString('utf8').replace('needle-word-123', 'needle-word-gone'))
+    writeFileSync(bPath, bOrig.toString('utf8').replaceAll('needle-word-123', 'needle-word-gone'))
     await clickLabel('[data-tool=refresh]'); await sleep(800)
     await searchFor('needle-word-123')
     check('文件内容变化后点刷新：搜索不再命中旧内容', /0 个文件/.test(await text('.mdn-results-count')), await text('.mdn-results-count'))
