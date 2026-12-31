@@ -303,7 +303,7 @@ async function boot() {
     if (wasAuto !== s.autoRefresh || wasMs !== s.refreshMs) startRefresh()
     if (relist) sidebar.refreshTree() // 「眼睛」与隐藏文件设置改变目录树的过滤
     if (shown === 'folder') await renderFolder()
-    else if ((page?.kind === 'md' || page?.kind === 'txt') && !view.isEditing()) await view.rerender({ keepScroll: true })
+    else if ((page?.kind === 'md' || page?.kind === 'txt') && !view.isEditing()) await view.rerender({ keepScroll: true, title: fileName(page.url) || page.url }) // 不传标题会退回地址栏里的第一个文件
   }
   chrome.storage.onChanged.addListener((chg, area) => { if (area === 'sync' && chg.settings) apply(chg.settings.newValue) })
 
