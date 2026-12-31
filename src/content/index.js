@@ -188,7 +188,7 @@ async function boot() {
   // 点「编辑」：先取得根目录写授权（首次弹对话框，需在用户手势里），再以当前文本开始编辑稿
   async function startEditing() {
     const p = page
-    if (!p || !p.text || view.isEditing()) return
+    if (!p || p.text == null || view.isEditing()) return // 空文件有文本（空串），可以编辑
     try { await rootHandle(sidebar.getRoot(), { pick: true }) } catch (e) {
       if (e?.message !== 'aborted') sidebar.showStatus(t(e?.message === 'mismatch' ? 'ui_new_folder_mismatch' : 'ui_new_folder_denied'))
       return
