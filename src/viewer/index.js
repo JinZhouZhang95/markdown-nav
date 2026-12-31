@@ -38,7 +38,7 @@ async function main() {
     settings = chg.settings.newValue
     view.applySettings(settings)
     if (wasTheme !== settings.theme) view.refreshTheme()
-    if (payload) await view.rerender({ keepScroll: true, title: payload.name })
+    if (payload) await view.rerender({ keepScroll: true })
   })
 
   const open = async (file) => {

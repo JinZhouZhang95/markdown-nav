@@ -119,7 +119,7 @@ async function boot() {
     if (!target.startsWith(sidebar.getRoot())) await sidebar.setRoot(dirname(target))
     if (target !== currentUrl) return // 换根期间已切到别的文件
     if (target.endsWith('/')) await renderFolder(target)
-    else if (fileKind(target) === 'md' || (fileKind(target) === 'txt' && settings.renderTxt)) await showMarkdown(target, { keepScroll }) // 设置关闭时 txt 同其他文本文件，显示源码
+    else if (fileKind(target) === 'md' || (fileKind(target) === 'txt' && settings.renderTxt)) await showMarkdown(target, { keepScroll })
     else await showFile(target, fileKind(target))
     const frag = parseHash(location.protocol === 'file:' ? routeHash(url) : '#' + (url.split('#')[1] || ''))
     if (scroll != null || !(frag.q || (frag.heading && view.doc.getElementById(frag.heading)))) view.main.scrollTop = scroll ?? 0
@@ -304,7 +304,7 @@ async function boot() {
     if (wasAuto !== s.autoRefresh || wasMs !== s.refreshMs) startRefresh()
     if (relist) sidebar.refreshTree() // 「眼睛」与隐藏文件设置改变目录树的过滤
     if (shown === 'folder') await renderFolder()
-    else if ((page?.kind === 'md' || page?.kind === 'txt') && !view.isEditing()) await view.rerender({ keepScroll: true, title: fileName(page.url) || page.url }) // 不传标题会退回地址栏里的第一个文件
+    else if ((page?.kind === 'md' || page?.kind === 'txt') && !view.isEditing()) await view.rerender({ keepScroll: true })
   }
   chrome.storage.onChanged.addListener((chg, area) => { if (area === 'sync' && chg.settings) apply(chg.settings.newValue) })
 

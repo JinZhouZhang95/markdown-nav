@@ -251,6 +251,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
   let renderId = 0
   let lastMeta = null
   let lastBase = '' // 最近一次渲染的文件 URL，重绘时沿用
+  let lastTitle = '' // 最近一次渲染的标题，重绘时沿用
   // 把相对链接/图片改成绝对地址（页内切换后文档基址不会变，相对路径会解析到原文件目录）
   function absolutize(root, base) {
     if (!base) return
@@ -284,7 +285,8 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
       if (r.hasMermaid && settings.plugins.mermaid) renderMermaid().catch(() => {})
     }
     sidebar?.setHeadings(settings.raw ? [] : (await currentHeadings()), doc, main)
-    document.title = lastMeta?.title || title || defaultTitle(location.href)
+    lastTitle = title || lastTitle // file:// 页内切换后地址栏还是第一个文件，标题只能来自渲染它的那次调用
+    document.title = lastMeta?.title || lastTitle || defaultTitle(base)
     setTitle({ url: base || title, meta: `${/\.txt$/i.test(base) ? 'text' : 'markdown'} · ${linesOf(source)} ${t('ui_lines')} · ${sizeOf(source)}`, modes: ['render', 'source'], mode: settings.raw ? 'source' : 'render' })
     if (keepScroll) main.scrollTop = y
     readNotice(truncated ? t('ui_truncated') : '')
