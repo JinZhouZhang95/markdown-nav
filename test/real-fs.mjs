@@ -26,7 +26,7 @@ writeFileSync(join(site, 'toDelete', 'inner.txt'), '要被一起删掉的文件\
 const siteUrl = pathToFileURL(site).href + '/'
 log('测试文件夹:', site)
 
-const page = await launch({ port: 9334, headless: false, loadExtension: join(here, '../ext') })
+const page = await launch({ port: Number(process.env.MDN_PORT) || 9334, headless: false, loadExtension: join(here, '../ext') })
 let cdp
 try {
   cdp = await connect(page.base)

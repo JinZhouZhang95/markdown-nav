@@ -1,4 +1,5 @@
 // 最小 CDP 客户端：启动 Edge（临时 profile）、连到页面目标、导航、执行脚本。
+// 调试端口：环境变量 MDN_PORT（多个 worktree 同时跑端到端时各用一个端口），未设置时为各脚本的默认值
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,7 +14,9 @@ const withTimeout = (promise, ms, what) => new Promise((res, rej) => {
   promise.then((v) => { clearTimeout(t); res(v) }, (e) => { clearTimeout(t); rej(e) })
 })
 
-export async function launch({ port = 9333, headless = true, loadExtension, extraArgs = [] } = {}) {
+export async function launch({ port = Number(process.env.MDN_PORT) || 9333, headless = true, loadExtension, extraArgs = [] } = {}) {
+  // 调试端口已被别的浏览器占用时直接报错：否则 connect 会连到那个浏览器，两次运行互相搅乱
+  if (await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.ok, () => false)) throw new Error(`DevTools port ${port} is already in use`)
   const profileDir = mkdtempSync(join(tmpdir(), 'mdnav-profile-'))
   const args = [
     `--user-data-dir=${profileDir}`,
