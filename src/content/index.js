@@ -102,31 +102,36 @@ async function boot() {
     const r = parseHash(location.hash)
     const target = r.url || location.href.split('#')[0]
     if (target === currentUrl) { if (r.heading) view.scrollToHeading(r.heading); return }
-    const scroll = location.protocol === 'file:' ? (scrollMemo.get(location.hash) ?? 0) : (ev.state?.mdnScroll ?? 0)
+    // scroll：历史导航要恢复的滚动位置，没有记录就不传
+    const scroll = location.protocol === 'file:' ? scrollMemo.get(location.hash) : ev.state?.mdnScroll
     openUrl(withFrag(target, r), { push: false, scroll })
   }
   addEventListener('popstate', onHistory)
   addEventListener('hashchange', onHistory)
 
   // ---------- 页内切换：读文件 → 渲染完成后一次性替换正文 → 更新地址，整页不刷新 ----------
-  async function openUrl(url, { push = true, scroll = 0, keepScroll = false } = {}) {
+  // scroll 为 null 时地址所指的标题或搜索高亮决定位置（render() 已滚到），否则滚到 scroll
+  async function openUrl(url, { push = true, scroll = null, keepScroll = false } = {}) {
     const target = url.split('#')[0]
     currentUrl = target
     shown = target.endsWith('/') ? 'folder' : 'doc'
     if (push) pushUrl(url)
     if (!target.startsWith(sidebar.getRoot())) await sidebar.setRoot(dirname(target))
+    if (target !== currentUrl) return // 换根期间已切到别的文件
     if (target.endsWith('/')) await renderFolder(target)
-    else if (fileKind(target) === 'md' || fileKind(target) === 'txt') await showMarkdown(target, { keepScroll })
+    else if (fileKind(target) === 'md' || (fileKind(target) === 'txt' && settings.renderTxt)) await showMarkdown(target, { keepScroll })
     else await showFile(target, fileKind(target))
-    view.main.scrollTop = scroll
+    const frag = parseHash(location.protocol === 'file:' ? routeHash(url) : '#' + (url.split('#')[1] || ''))
+    if (scroll != null || !(frag.q || (frag.heading && view.doc.getElementById(frag.heading)))) view.main.scrollTop = scroll ?? 0
     await sidebar.reveal(target)
   }
   const editInfo = (r) => ({ text: r.text, sha256: r.sha256, editBlock: r.editBlock, size: r.size })
   async function showMarkdown(url, { keepScroll = false } = {}) {
     const r = await bgRead(url)
+    if (url !== currentUrl) return // 读取期间已切到别的文件
     if (!r.ok) return navigateTo(url)
     page = { url, kind: fileKind(url), mode: 'render', ...editInfo(r) }
-    await view.render(r.text, { keepScroll, title: fileName(url) || url, baseUrl: url })
+    await view.render(r.text, { keepScroll, title: fileName(url) || url, baseUrl: url, truncated: r.truncated })
     view.setEditable(editability())
     await resumeEditing()
   }
@@ -141,10 +146,11 @@ async function boot() {
     if (k === 'html' && mode === 'preview') return view.showFrame(url, { sandbox: true, meta: 'html', modes: ['preview', 'source'], mode, title: fileName(url) })
     if (k === 'docx') return showDocx(url)
     const r = await bgRead(url)
+    if (url !== currentUrl) return // 读取期间已切到别的文件
     if (!r.ok) return navigateTo(url)
     if (looksBinary(r.text)) return view.showNotice(t('ui_binary_no_preview'), { url, href: url, label: t('ui_open'), meta: `binary · ${formatSize(r.size)}${r.truncated ? '+' : ''}`, title: fileName(url) })
     Object.assign(page, editInfo(r))
-    view.showSource(r.text, { url, lang: extOf(url), modes: k === 'html' ? ['preview', 'source'] : null, mode: 'source', title: fileName(url) })
+    view.showSource(r.text, { url, lang: extOf(url), modes: k === 'html' ? ['preview', 'source'] : null, mode: 'source', title: fileName(url), truncated: r.truncated })
     view.setEditable(editability())
     await resumeEditing()
   }
@@ -182,7 +188,7 @@ async function boot() {
   // 点「编辑」：先取得根目录写授权（首次弹对话框，需在用户手势里），再以当前文本开始编辑稿
   async function startEditing() {
     const p = page
-    if (!p || !p.text || view.isEditing()) return
+    if (!p || p.text == null || view.isEditing()) return // 空文件有文本（空串），可以编辑
     try { await rootHandle(sidebar.getRoot(), { pick: true }) } catch (e) {
       if (e?.message !== 'aborted') sidebar.showStatus(t(e?.message === 'mismatch' ? 'ui_new_folder_mismatch' : 'ui_new_folder_denied'))
       return
@@ -209,7 +215,7 @@ async function boot() {
     if (page.kind === 'md' || page.kind === 'txt') await showMarkdown(page.url)
     else await showFile(page.url, page.kind)
   }
-  const confirmDiscard = () => { const d = getDraft(page.url); return !isDirty(d) || confirm(t('ui_discard_edit', [fileName(page.url) || page.url])) }
+  const confirmDiscard = () => { const d = getDraft(page.url); return !isDirty(d) || confirm(t('ui_discard_edit', fileName(page.url) || page.url)) }
   async function cancelEditing() {
     if (confirmDiscard()) await finishEditing()
   }
@@ -226,6 +232,7 @@ async function boot() {
       try { result = await writeText(sidebar.getRoot(), p.url, text, base) } catch (e) { result = { error: String(e.message || e) } }
       if (result.conflict) { markConflict(p.url, revision); return view.setEditState({ changedOnDisk: true }) }
       if (result.error) { if (draftAt(p.url, revision)) view.setEditState({ saveError: result.error }); return }
+      sidebar.forgetText(p.url) // 磁盘上的文本变了：搜索不能再命中旧内容
       const after = draftAt(p.url, revision)
       if (!after) return // 保存期间已取消并重开：不动新的编辑稿
       if (after.text === text) return finishEditing() // 保存期间没有新输入：编辑结束
@@ -312,6 +319,8 @@ async function boot() {
     folderUrl = target
     page = { url: target, kind: 'folder', mode: '' }
     shown = 'folder'
+    view.endEdit() // 删除的可能是正在编辑的文件：目录页不能带着编辑状态
+    view.setReadNotice('')
     view.setEditable(null)
     view.doc.replaceChildren(Object.assign(document.createElement('p'), { className: 'mdn-tree-empty', textContent: t('ui_loading') }))
     const r = await bgList(target)
@@ -342,8 +351,12 @@ async function boot() {
         return
       }
       if (page.kind !== 'md' && page.kind !== 'txt') return
-      const r = await bgRead(currentUrl)
-      if (r.ok && r.text.replace(/\r\n?/g, '\n') !== view.getSource()) await view.render(r.text, { keepScroll: true, title: fileName(currentUrl), baseUrl: currentUrl })
+      const url = currentUrl
+      const r = await bgRead(url)
+      if (url !== currentUrl || !r.ok || r.text.replace(/\r\n?/g, '\n') === view.getSource()) return // 读取期间已切到别的文件，或磁盘上没有变化
+      Object.assign(page, editInfo(r)) // 编辑基于磁盘上的现状：文本、哈希、能否编辑随重绘一起更新
+      view.setEditable(editability())
+      await view.render(r.text, { keepScroll: true, title: fileName(url), baseUrl: url })
     }, settings.refreshMs)
   }
 }

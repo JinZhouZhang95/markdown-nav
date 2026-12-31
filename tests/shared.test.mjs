@@ -21,6 +21,18 @@ test('frontmatter: "- 列表"、TOML、无 frontmatter', () => {
   assert.equal(parseFrontmatter('---\nunclosed\n').meta, null)
 })
 
+test('frontmatter: 开头的 --- 或 +++ 是分隔线时不当 FrontMatter', () => {
+  const hr = '---\n\n第一段\n\n---\n\n第二段\n'
+  assert.deepEqual(parseFrontmatter(hr), { meta: null, body: hr })
+  const hrToml = '+++\n\n第一段\n\n+++\n\n第二段\n'
+  assert.deepEqual(parseFrontmatter(hrToml), { meta: null, body: hrToml })
+  assert.deepEqual(parseFrontmatter('---\n---\n正文'), { meta: null, body: '---\n---\n正文' })
+})
+
+test('frontmatter: 注释行之后的第一行是「键: 值」才算 FrontMatter', () => {
+  assert.deepEqual(parseFrontmatter('---\n# 注释\ntitle: T\n---\n正文'), { meta: { title: 'T' }, body: '正文' })
+})
+
 test('listing: Chromium file:// addRow 格式', () => {
   const html = `<script>function addRow(name, url, isdir,\n    size, size_string, date_modified, date_modified_string) {\n}</script>
 <script>addRow("node_modules","node_modules",1,0,"0 B",1798446865,"2026/12/28 16:34:25")

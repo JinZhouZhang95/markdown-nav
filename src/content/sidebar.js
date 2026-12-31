@@ -40,10 +40,10 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
           <button type="button" class="mdn-tab" data-tab="outline"></button>
         </div>
         <div class="mdn-keys">
-          <button type="button" class="mdn-tool" data-tool="newfolder">${icon('folderPlus')}</button>
-          <button type="button" class="mdn-tool" data-tool="refresh">${icon('refresh')}</button>
-          <button type="button" class="mdn-tool" data-tool="allfiles">${icon('eye')}</button>
-          <button type="button" class="mdn-tool" data-tool="search">${icon('search')}</button>
+          <button type="button" class="mdn-tool" data-tool="newfolder">${icon('folderPlus', 13)}</button>
+          <button type="button" class="mdn-tool" data-tool="refresh">${icon('refresh', 13)}</button>
+          <button type="button" class="mdn-tool" data-tool="allfiles">${icon('eye', 13)}</button>
+          <button type="button" class="mdn-tool" data-tool="search">${icon('search', 13)}</button>
         </div>
       </div>
       <div class="mdn-rootbar">
@@ -85,13 +85,14 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     current,
     expanded: new Set(saved?.root === root ? saved.expanded : []),
     children: new Map(Object.entries(saved?.root === root ? saved.children : {})),
-    entries: new Map(), // url -> 条目（菜单用）
     cache: new Map(), textCache: new Map(), tab: 'folder', lastTab: 'folder', headings: [], article: null, scroller: null, searchId: 0,
     searchOpen: false,
     creatingIn: null, newName: '', // 新建文件夹：在该目录（根或子目录）的列表顶显示内联输入框；重绘时保留已输入的名字
     renaming: null, // 重命名：该条目的名字换成内联输入框
   }
   const persist = () => store?.save({ root: state.root, expanded: [...state.expanded], children: Object.fromEntries(state.children) })
+  // 条目只从已读取的目录列表里找：F5 后列表从标签页记忆还原，没有重新读取
+  const entryOf = (url) => state.children.get(parentOf(url))?.find((e) => e.url === url)
   let rendering = false
 
   // ---------- 目录读取 ----------
@@ -141,7 +142,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   const labelHtml = (e) => state.renaming === e.url
     ? `<input type="text" class="mdn-rename" spellcheck="false" value="${escapeHtml(state.newName || e.name)}"${e.isDir ? ' data-dir="1"' : ''}>`
     : `<a class="mdn-label" href="${escapeHtml(e.url)}"${e.hidden ? ` title="${escapeHtml(displayPath(e.url))}\n${escapeHtml(t('ui_hidden_reason'))}"` : ''}>${escapeHtml(e.name)}</a>`
-  const newFolderRow = (dirUrl) => state.creatingIn === dirUrl ? `<li class="mdn-newfolder"><div class="mdn-row"><span class="mdn-twisty-spacer"></span><span class="mdn-row-icon">${icon('folder', 13)}</span><input type="text" class="mdn-newfolder-input" spellcheck="false" placeholder="${escapeHtml(t('ui_new_folder_name'))}" value="${escapeHtml(state.newName)}"></div></li>` : ''
+  const newFolderRow = (dirUrl) => state.creatingIn === dirUrl ? `<li class="mdn-newfolder"><div class="mdn-row"><span class="mdn-twisty-spacer"></span><span class="mdn-row-icon">${icon('folder', 14)}</span><input type="text" class="mdn-newfolder-input" spellcheck="false" value="${escapeHtml(state.newName)}"></div></li>` : ''
   function nodeHtml(e) {
     if (e.isDir) {
       const open = state.expanded.has(e.url)
@@ -166,13 +167,11 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     tools.allfiles.classList.toggle('is-on', !!getSettings().showAllFiles)
     tools.newfolder.disabled = !canCreateFolder(state.root)
     tools.newfolder.title = t(tools.newfolder.disabled ? 'ui_new_folder_unsupported' : 'ui_new_folder')
-    for (const url of state.entries.keys()) if (!state.children.has(parentOf(url))) state.entries.delete(url) // 不在已加载目录里的条目（换根后）
   }
   async function load(url, { quiet = false } = {}) {
     try {
       const kids = await listDir(url)
       state.children.set(url, kids)
-      for (const e of kids) state.entries.set(e.url, e)
     } catch (e) {
       state.children.set(url, null)
       if (!quiet) showStatus(`${t('ui_list_failed')}${e?.message && e.message !== 'timeout' ? '：' + e.message : ''}`)
@@ -220,7 +219,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
 
   // ---------- 菜单：复制绝对路径 / 重命名 / 新建文件夹 / 删除（同 pi-web 的文件树菜单） ----------
   function openEntryMenu(url, anchor) {
-    const e = state.entries.get(url)
+    const e = entryOf(url)
     if (!e) return
     const items = [{ id: 'copy', label: t('ui_copy_path'), icon: icon('copy'), shortcut: 'C' }]
     if (canCreateFolder(state.root)) { // 没有磁盘写权限（http(s) 根目录）时只有复制路径
@@ -236,13 +235,13 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     if (sel.id === 'newfolder') return startCreateFolder(e.url)
     if (sel.id !== 'delete') return
     // 删除不能撤销：菜单内确认（按住 Shift 点选跳过，同 pi-web）
-    if (!sel.shiftKey && !(await openQuestion({ heading: t('ui_delete_heading', [e.name]), headingTitle: displayPath(e.url), notes: [t(e.isDir ? 'ui_delete_folder_note' : 'ui_delete_note')], confirmLabel: t('ui_delete'), cancelLabel: t('ui_cancel_edit'), anchor }))) return
+    if (!sel.shiftKey && !(await openQuestion({ heading: t('ui_delete_heading', e.name), headingTitle: displayPath(e.url), notes: [t(e.isDir ? 'ui_delete_folder_note' : 'ui_delete_note')], confirmLabel: t('ui_delete'), cancelLabel: t('ui_cancel_edit'), anchor }))) return
     try { await removeEntry(state.root, e.url) } catch (err) { return showStatus(`${t('ui_move_failed')}：${errMsg(err)}`) }
     dropDrafts(e.url)
     state.cache.delete(parentOf(e.url))
     onEntryDeleted?.(e.url)
     await load(parentOf(e.url))
-    showStatus(t('ui_deleted', [e.name]))
+    showStatus(t('ui_deleted', e.name))
   }
   // 新建文件夹：授权（首次弹对话框选中根目录）→ 在 dirUrl 列表顶显示内联输入 → 回车创建，Esc 取消，失焦提交（同 pi-web）
   async function startCreateFolder(dirUrl) {
@@ -267,6 +266,8 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     submitNewFolder(dirUrl, name)
   }
   async function submitNewFolder(dirUrl, name) {
+    // 文件系统不分大小写，创建接口遇到同名不报错也不新建：先拦下并提示
+    if (state.children.get(dirUrl)?.some((e) => e.name.toLowerCase() === name.toLowerCase())) return showStatus(t('ui_new_folder_exists'))
     showStatus('')
     try { await createFolder(state.root, dirUrl, name) } catch (e) { return showStatus(`${t('ui_new_folder_failed')}：${errMsg(e)}`) }
     state.cache.delete(dirUrl)
@@ -287,11 +288,18 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     if (ev.target.classList.contains('mdn-newfolder-input') && state.creatingIn) finishNewFolder(ev.target, true)
     else if (ev.target.classList.contains('mdn-rename') && state.renaming) finishRename(ev.target, true)
   })
-  tools.newfolder.addEventListener('click', () => (state.creatingIn ? $('.mdn-newfolder-input')?.focus() : startCreateFolder(state.root)))
+  // 同 pi-web：按新建文件夹键时清空搜索并回到文件夹面板，否则输入行落在看不见的面板里
+  tools.newfolder.addEventListener('click', () => {
+    if (state.creatingIn) return $('.mdn-newfolder-input')?.focus()
+    search.value = ''; searchClear.hidden = true; state.searchId++
+    setSearchOpen(false)
+    showPanel('folder')
+    return startCreateFolder(state.root)
+  })
 
   // ---------- 重命名：改名后列表缓存、展开状态、编辑稿、当前文件都跟着改；状态行可撤销 ----------
   function finishRename(target, submit) {
-    const url = state.renaming, oldName = state.entries.get(url)?.name || ''
+    const url = state.renaming, oldName = entryOf(url)?.name || ''
     const name = target.value.trim()
     state.renaming = null
     state.newName = ''
@@ -305,7 +313,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     let to
     try { to = await moveEntry(state.root, url, name) } catch (e) { return showStatus(`${t('ui_move_failed')}：${errMsg(e)}`) }
     await afterMove(url, to)
-    showStatus(t('ui_renamed_to', [name]), { undo: () => undoRename(url, to) })
+    showStatus(t('ui_renamed_to', name), { undo: () => undoRename(url, to) })
   }
   async function undoRename(from, to) {
     try { await moveEntry(state.root, to, fileName(from) || decodeSafe(from.split('/').filter(Boolean).pop())) } catch (e) { return showStatus(`${t('ui_move_failed')}：${errMsg(e)}`) }
@@ -339,7 +347,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
   tools.refresh.addEventListener('click', () => { // 刷新后图标变 ✓ 2 秒（同 pi-web）
     setHtml(tools.refresh, icon('check'))
     setTimeout(() => setHtml(tools.refresh, icon('refresh')), 2000)
-    state.cache.clear()
+    state.cache.clear(); state.textCache.clear() // 目录和文件文本都重新读：文件内容变了，搜索才能跟上
     return init({ reload: true })
   })
   tools.allfiles.addEventListener('click', () => saveSettings({ showAllFiles: !getSettings().showAllFiles }).catch(() => {}))
@@ -505,11 +513,11 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
         total += hits.length
         found.push({ url: r.f.url, name: r.f.name, dir: decodeSafe(dirname(r.f.url)), count: hits.length, snips: hits.slice(0, 2).map((h) => snippet(r.text, h, q)) })
       }
-      setHtml(results, `<div class="mdn-results-count">${t('ui_search_progress', [String(found.length), String(Math.min(i + 8, files.length)), String(files.length)])}</div>`)
+      setHtml(results, `<div class="mdn-results-count">${t('ui_search_progress', String(found.length), String(Math.min(i + 8, files.length)), String(files.length))}</div>`)
     }
     if (id !== state.searchId) return
     found.sort((a, b) => b.count - a.count)
-    setHtml(results, `<div class="mdn-results-count">${t('ui_search_done', [String(found.length), String(total)])}</div>` +
+    setHtml(results, `<div class="mdn-results-count">${t('ui_search_done', String(found.length), String(total))}</div>` +
       found.slice(0, RESULT_LIMIT).map((f) => `<a class="mdn-result" href="${escapeHtml(f.url)}#mdn-q=${encodeURIComponent(q)}"><div class="mdn-result-name">${escapeHtml(f.name)} <span class="mdn-result-count">${f.count}</span></div><div class="mdn-result-dir">${escapeHtml(f.dir)}</div>${f.snips.map((s) => `<div class="mdn-result-snip">${s}</div>`).join('')}</a>`).join(''))
   }
 
@@ -517,6 +525,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     el, setRoot, setCurrent, setHeadings, onScroll, init, listDir, reveal, openSearch, showPanel, showStatus,
     getRoot: () => state.root,
     refreshTree: () => { state.cache.clear(); return init({ reload: true }) },
+    forgetText: (url) => state.textCache.delete(url),
     focusSearch: () => openSearch(),
   }
 }

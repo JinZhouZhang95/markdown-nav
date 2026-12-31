@@ -4,6 +4,9 @@ export function parseFrontmatter(src) {
   if (!m) return { meta: null, body: src }
   const [, open, raw, close] = m
   if ((open === '---' && close !== '---') || (open === '+++' && close !== '+++') || (open === '{' && close !== '}')) return { meta: null, body: src }
+  // 块里第一条非空、非注释的行必须是「键: 值」（TOML 为「键 = 值」），否则开头的 --- 只是分隔线
+  const first = raw.split(/\r?\n/).find((l) => l.trim() && !l.trimStart().startsWith('#'))
+  if (open !== '{' && !(first && (open === '+++' ? /^[^\s#=]+\s*=/.test(first) : /^\S[^:]*:/.test(first)))) return { meta: null, body: src }
   let meta = null
   if (open === '{') {
     try { meta = JSON.parse('{' + raw + '}') } catch { meta = null }
