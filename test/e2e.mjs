@@ -400,6 +400,16 @@ try {
   check('本地根目录下新建文件夹键可用', !(await cdp.evaluate('document.querySelector("[data-tool=newfolder]").disabled')))
   await clickLabel('[data-tool=newfolder]')
   check('点击后树顶出现内联输入框并聚焦', await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input") && document.activeElement === document.querySelector(".mdn-newfolder-input")', 8000))
+  // 行与头部按键的外观取 pi-web 0.26.1 的实测值
+  const field = await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"), s = getComputedStyle(i); return [i.getAttribute("placeholder"), i.getBoundingClientRect().height, s.padding, s.borderRadius, s.fontSize] })()')
+  check('输入框同 pi-web：无占位文字，高 20px，内边距 0 8px，圆角 5px，字号 12px', JSON.stringify(field) === JSON.stringify([null, 20, '0px 8px', '5px', '12px']), JSON.stringify(field))
+  const rowHeights = await cdp.evaluate('(() => { const r = document.querySelector(".mdn-newfolder .mdn-row"), n = r?.closest("li").nextElementSibling?.querySelector(".mdn-row"); return n ? [r.getBoundingClientRect().height, n.getBoundingClientRect().height] : null })()')
+  check('新建文件夹行与相邻树行等高', Array.isArray(rowHeights) && rowHeights[0] === rowHeights[1], JSON.stringify(rowHeights))
+  const rowIcon = await cdp.evaluate('(() => { const a = document.querySelector(".mdn-newfolder .mdn-row-icon svg"), b = document.querySelector(".mdn-node.is-dir > .mdn-row .mdn-row-icon svg"); return [a?.getBoundingClientRect().width, a?.getBoundingClientRect().height, a && getComputedStyle(a).color, b && getComputedStyle(b).color] })()')
+  check('行首文件夹图标 14×14，颜色同文件夹行', rowIcon[0] === 14 && rowIcon[1] === 14 && rowIcon[2] === rowIcon[3], JSON.stringify(rowIcon))
+  const keys = await cdp.evaluate('(() => { const ks = [...document.querySelectorAll(".mdn-keys .mdn-tool")], xs = ks.map(k => { const r = k.getBoundingClientRect(); return r.left + r.width / 2 }); return { n: ks.length, svg: [...document.querySelectorAll(".mdn-keys svg")].map(s => { const r = s.getBoundingClientRect(); return [r.width, r.height] }), pitch: xs.slice(1).map((x, i) => x - xs[i]), gap: getComputedStyle(document.querySelector(".mdn-keys")).gap } })()')
+  check('头部按键图标 13×13', keys.n > 0 && keys.svg.length === keys.n && keys.svg.every(([w, h]) => w === 13 && h === 13), JSON.stringify(keys.svg))
+  check('头部按键相接：相邻中心距 24px，gap 0px', keys.n > 1 && keys.pitch.length === keys.n - 1 && keys.pitch.every((d) => d === 24) && keys.gap === '0px', `${JSON.stringify(keys.pitch)} gap=${keys.gap}`)
   await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "新建 folder"; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
   check('回车后在根目录下创建（名称正确）', await cdp.waitFor('document.querySelector(".mdn-newfolder-input") === null', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnFakeHandle.made')) === JSON.stringify(['新建 folder']))
   await clickLabel('[data-tool=newfolder]')
@@ -410,6 +420,29 @@ try {
   await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input")', 8000)
   await cdp.evaluate('(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = "a/b"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()')
   check('非法名称给出提示，不创建', await cdp.waitFor('!document.querySelector(".mdn-tree-status").hidden && /无效/.test(document.querySelector(".mdn-tree-status").textContent)', 8000) && (await cdp.evaluateInIsolated(extId, 'globalThis.__mdnFakeHandle.made.length')) === 1)
+  // 停在大纲页、搜索有结果时按新建文件夹键：同 pi-web，搜索清空收起、回到文件夹面板，输入行才看得见
+  await cdp.evaluate('document.querySelector(\'.mdn-tab[data-tab="outline"]\').click()')
+  const onOutline = await cdp.evaluate('!document.querySelector("[data-panel=outline]").hidden')
+  await clickLabel('[data-tool=search]')
+  await cdp.evaluate('(() => { const i = document.querySelector(".mdn-search"); i.value = "needle-word-123"; i.dispatchEvent(new Event("input")) })()')
+  const hasResults = await cdp.waitFor('!document.querySelector("[data-panel=results]").hidden && document.querySelectorAll(".mdn-result").length >= 1', 15000)
+  await clickLabel('[data-tool=newfolder]')
+  const focused = await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input") && document.activeElement === document.querySelector(".mdn-newfolder-input")', 8000)
+  const afterKey = await cdp.evaluate('({ folder: !document.querySelector("[data-panel=folder]").hidden, searchClosed: document.querySelector(".mdn-search-row").hidden, query: document.querySelector(".mdn-search").value })')
+  check('大纲页且搜索有结果时点新建文件夹键：搜索清空收起，回到文件夹面板，输入框聚焦', onOutline && hasResults && focused && afterKey.folder && afterKey.searchClosed && afterKey.query === '', JSON.stringify({ onOutline, hasResults, focused, ...afterKey }))
+  // 同名已存在：文件系统不分大小写，创建接口遇到同名不报错也不新建，须先拦下并提示（同 pi-web）
+  const madeJson = () => cdp.evaluateInIsolated(extId, 'JSON.stringify(globalThis.__mdnFakeHandle.made)')
+  const made0 = await madeJson()
+  const refused = async (name) => {
+    await clickLabel('[data-tool=newfolder]'); await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input")', 8000)
+    await cdp.evaluate(`(() => { const i = document.querySelector(".mdn-newfolder-input"); i.value = ${JSON.stringify(name)}; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })()`)
+    const closed = await cdp.waitFor('!document.querySelector(".mdn-newfolder-input")', 8000)
+    return closed && /同名文件夹已存在/.test(await text('.mdn-tree-status')) && (await madeJson()) === made0
+  }
+  check('同名文件夹已存在：不创建，状态行提示', await refused('sub'), `status=${JSON.stringify(await text('.mdn-tree-status'))} made=${await madeJson()}`)
+  check('仅大小写不同的同名同样拒绝', await refused('SUB'), `status=${JSON.stringify(await text('.mdn-tree-status'))} made=${await madeJson()}`)
+  await cdp.evaluateInIsolated(extId, `globalThis.__mdnFakeHandle.made.length = ${JSON.parse(made0).length}`) // 没拦住时桩多记了创建：恢复，后面的用例仍从只建过「新建 folder」开始
+  await cdp.evaluate('(() => { document.querySelector(".mdn-newfolder-input")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); const s = document.querySelector(".mdn-search"); s.focus(); s.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); document.querySelector(\'.mdn-tab[data-tab="folder"]\').click() })()') // 收起搜索、回到文件夹面板：上面的检查成败都不影响后面的用例
 
   // 12. 就地编辑（file://；沿用上面的目录句柄桩，桩里的文件字节与磁盘一致；确认对话框用 CDP 接受）
   log('--- edit')
