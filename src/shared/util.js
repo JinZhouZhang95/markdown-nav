@@ -151,6 +151,11 @@ export function relPath(url, root) {
   return rel || decodeSafe(root.replace(/\/$/, '').split('/').pop() || '/')
 }
 
+// 目录 URL 是否在根目录下（本地目录用）：文件系统不区分大小写，地址栏里的路径与根目录输入框里的大小写可以不同，却是同一个目录
+export function inRoot(url, root) {
+  return url.toLowerCase().startsWith(root.toLowerCase())
+}
+
 // 目录 URL → 显示用路径：file:///E:/x/y/ → E:\x\y\，UNC → \\server\share\，其他原样
 export function displayPath(url) {
   try {

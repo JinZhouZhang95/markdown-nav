@@ -11,7 +11,7 @@ import { editableText } from '../shared/text-edit.js'
 import { copyText } from '../shared/clipboard.js'
 import { getDraft, startDraft, endDraft, draftAt, rebaseDraft, markConflict, isDirty } from './drafts.js'
 import { canCreateFolder as canWriteRoot, rootHandle, writeText } from './fs.js'
-import { dirname, parentDir, fileName, escapeHtml, formatSize, formatTime, fileKind, looksBinary, extOf, routeHash, parseHash, decodeSafe } from '../shared/util.js'
+import { dirname, parentDir, fileName, escapeHtml, formatSize, formatTime, fileKind, looksBinary, extOf, routeHash, parseHash, decodeSafe, inRoot } from '../shared/util.js'
 
 const ready = () => (document.readyState === 'complete' ? null : new Promise((r) => addEventListener('load', r, { once: true })))
 const isMdFile = (e) => /\.(md|markdown|mdown|mkd|mkdn)$/i.test(e.url)
@@ -180,7 +180,7 @@ async function boot() {
   // 可编辑：本地目录中的 UTF-8 文本、单一换行风格、不超过 256 KiB、不在 .git 里；http(s) 文件不提供
   function editability() {
     const p = page
-    if (!p || location.protocol !== 'file:' || !p.sha256 || !canWriteRoot(sidebar.getRoot()) || !p.url.startsWith(sidebar.getRoot()) || isGitPath(p.url)) return { editable: false, reason: 'access' }
+    if (!p || location.protocol !== 'file:' || !p.sha256 || !canWriteRoot(sidebar.getRoot()) || !inRoot(p.url, sidebar.getRoot()) || isGitPath(p.url)) return { editable: false, reason: 'access' }
     if (p.editBlock === 'size' || p.size > EDIT_MAX) return { editable: false, reason: 'size' }
     if (p.editBlock) return { editable: false, reason: p.editBlock }
     return { editable: true }
