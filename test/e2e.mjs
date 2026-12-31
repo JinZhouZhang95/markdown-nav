@@ -27,6 +27,7 @@ const listing = (dirPath) => {
 }
 let listingRequests = 0
 const failNextListing = new Set() // 列在这里的目录，下一次目录请求回 500（只失败一次）
+let held = null // 扣住某个路径的响应（「读取期间切到别的文件」要一个晚到的响应）：{ path, parked: [send] }，等用例放行再发，其余请求照常
 const server = createServer((req, res) => {
   let p
   try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { res.writeHead(400); return res.end('bad url: ' + req.url) }
@@ -40,8 +41,9 @@ const server = createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
     return res.end(listing(abs))
   }
-  res.writeHead(200, { 'Content-Type': extname(abs) === '.html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' })
-  res.end(readFileSync(abs))
+  const send = () => { res.writeHead(200, { 'Content-Type': extname(abs) === '.html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' }); res.end(readFileSync(abs)) }
+  if (held?.path === p) return held.parked.push(send)
+  send()
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
 const base = `http://127.0.0.1:${server.address().port}`
@@ -155,6 +157,35 @@ try {
   await cdp.evaluate('document.querySelector("[data-tool=refresh]").click()')
   await sleep(800)
   check('刷新根目录才重新请求', listingRequests > reqBefore, `${reqBefore} -> ${listingRequests}`)
+
+  // 读取还没返回就页内切到别的文件（#16）：晚到的响应不能盖掉当前文件。测试站点扣住 b.md 的响应，切到 a.md 并画出来之后再放行
+  const shownAs = `document.querySelector(".mdn-tb-path").textContent + " / " + (/文档 B/.test(document.querySelector(".mdn-doc").textContent) ? "b.md 正文" : /标题一/.test(document.querySelector(".mdn-doc").textContent) ? "a.md 正文" : "别的")`
+  // 在树里点 b.md，等测试站点收到它的请求（读取已在途）才返回；没等到返回 false
+  const openSlow = async () => {
+    held = { path: '/b.md', parked: [] }
+    await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]')
+    for (const end = Date.now() + 10000; !held.parked.length && Date.now() < end;) await sleep(50)
+    return held.parked.length > 0
+  }
+  const releaseSlow = () => { const h = held; held = null; for (const send of h.parked) send() }
+  const onA = 'document.querySelector(".mdn-tb-path").textContent === "a.md" && /标题一/.test(document.querySelector(".mdn-doc").textContent)'
+  const onB = 'document.querySelector(".mdn-tb-path").textContent === "b.md" && /文档 B/.test(document.querySelector(".mdn-doc").textContent)'
+  const reading = await openSlow()
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  const switched = await cdp.waitFor(onA, 10000)
+  // 放行后记下 1.5 s 内标题栏与正文经过的每个状态：盖掉的状态只停到下一次自动刷新，短的时候只有几毫秒，标题栏还晚于正文才换，轮询会漏
+  await cdp.evaluate(`(() => { window.__mdnStates = []; const snap = () => { const s = ${shownAs}; if (window.__mdnStates.at(-1) !== s) window.__mdnStates.push(s) }; window.__mdnWatch = new MutationObserver(snap); window.__mdnWatch.observe(document.body, { childList: true, subtree: true }); snap() })()`)
+  releaseSlow()
+  await sleep(1500)
+  const states = await cdp.evaluate('(() => { window.__mdnWatch.disconnect(); return window.__mdnStates })()')
+  // 对照：停在该文件上不动时，放行后它照常画出来，否则上面的「没被盖掉」可能只是因为 b.md 根本显示不出来
+  const readingAlone = await openSlow()
+  releaseSlow()
+  const shownAlone = await cdp.waitFor(onB, 10000)
+  check('读取期间切到别的文件：晚到的响应不盖掉当前文件（标题栏与正文仍是后点的 a.md）', reading && switched && states.length === 1 && states[0] === 'a.md / a.md 正文' && readingAlone && shownAlone, `放行后依次看到：${states.join(' → ')}；对照（停在 b.md 上放行）：${shownAlone ? '显示 b.md' : '没显示 b.md'}；请求扣住=${reading}/${readingAlone}，已切到 a.md=${switched}`)
+  // 回到 a.md：后面的用例从这个文件开始
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/a.md"]')
+  await cdp.waitFor(onA, 10000)
 
   // 4. 搜索按键（开关，仿 pi-web）+ 搜索
   log('--- search key')
