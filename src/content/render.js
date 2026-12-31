@@ -139,6 +139,34 @@ function fenceRenderer(settings) {
   }
 }
 
+// multimd-table 的 table 规则每被问一次“表格是否从这一行开始”，都要从这一行扫到这段连续竖线行的末尾才判否；
+// markdown-it 的段落规则会对段落里的每一行问一次，竖线一多，耗时随行数平方增长（#30）。
+// 一次失败的扫描里，起始行之后被当作数据行读过的行都不是分隔行，从其中任意一行开始同样扫到同一处失败：
+// 所以失败后记下扫描停在哪一行，中间的询问直接判否
+function memoTable(rule) {
+  const memos = new WeakMap() // 块解析状态 → 最近一次失败扫描的 { from, upto, endLine, blkIndent, marks }
+  return (state, line, endLine, silent) => {
+    const memo = memos.get(state)
+    // 引用块和列表项会临时改写行首位置和缩进：只有问的是同一环境里的同一段行，上次失败的结论才作数
+    if (memo && memo.from < line && line < memo.upto && memo.endLine === endLine && memo.blkIndent === state.blkIndent && memo.marks[line - memo.from - 1] === state.bMarks[line]) return false
+    const ok = rule(state, line, endLine, silent)
+    // 没有竖线的行不会被当作数据行，不用重放：否则不含竖线的长段落每次询问都要白扫一遍
+    if (!ok && state.src.slice(state.bMarks[line], state.eMarks[line]).includes('|')) {
+      // 插件的第一遍扫描只建 token、不改 state：换一个会记账的 Token 再扫一遍，就知道它把哪些行当作数据行读过。
+      // 起始行自己是数据行、读过的行逐行相连时，上面的推论才成立
+      const rows = []
+      const probe = Object.create(state)
+      probe.Token = function (type, tag, nesting) { const tk = new state.Token(type, tag, nesting); if (type === 'tr_open') rows.push(tk); return tk }
+      rule(probe, line, endLine, true)
+      if (rows.length && rows.every((tk, i) => tk.map[0] === line + i)) {
+        const upto = line + rows.length
+        memos.set(state, { from: line, upto, endLine, blkIndent: state.blkIndent, marks: state.bMarks.slice(line + 1, upto) })
+      }
+    }
+    return ok
+  }
+}
+
 // 按"影响解析的设置"缓存 markdown-it 实例
 function createMd(settings, withMath) {
   const p = settings.plugins
@@ -155,6 +183,8 @@ function createMd(settings, withMath) {
   // markdown-it 15 的 utils 被冻结且移除了 assign，multimd-table 还在用：通过原型链垫片调用
   const shim = Object.create(md)
   shim.utils = Object.assign(Object.create(null), md.utils, { assign: Object.assign })
+  // 插件只经 md.block.ruler.at('table', …) 注册规则：从这里拿到规则函数，包一层再挂到真正的 md 上
+  shim.block = { ruler: { at: (name, fn, opts) => md.block.ruler.at(name, name === 'table' ? memoTable(fn) : fn, opts) } }
   multimd(shim, { multiline: true, rowspan: true, headerless: true })
   md.core.ruler.after('inline', 'mdn_headings_toc', headingsAndToc(settings))
   md.renderer.rules.fence = fenceRenderer(settings)
