@@ -1,6 +1,6 @@
 // 端到端：启动 headless Edge 加载 ext/，用本地 HTTP 站点（text/plain + Chromium 风格目录列表）验证渲染、侧栏、页内切换、搜索、目录页；再做 file:// 验证
 import { createServer } from 'node:http'
-import { readFileSync, statSync, readdirSync, existsSync } from 'node:fs'
+import { readFileSync, statSync, readdirSync, existsSync, writeFileSync, rmSync } from 'node:fs'
 import { join, resolve, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { launch, connect, sleep } from './cdp.mjs'
@@ -9,6 +9,8 @@ import { encodeEditedText, detectIndentUnit, editableText } from '../src/shared/
 const root = resolve(import.meta.dirname, '..')
 const ext = join(root, 'ext')
 const site = join(root, 'test/fixtures/site')
+const zzFiles = ['zz-live.md'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
+for (const f of zzFiles) rmSync(f, { force: true })
 const log = (...a) => console.log('[e2e]', ...a)
 let pass = 0, fail = 0
 const check = (name, ok, info = '') => { (ok ? pass++ : fail++); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? '  ' + info : ''}`) }
@@ -496,6 +498,19 @@ try {
   await cdp.waitFor('!!document.querySelector(".mdn-doc h1")', 10000)
   await clickLabel('[data-tool=allfiles]') // 恢复：不显示非 Markdown 文件
 
+  // 12b. 编辑与磁盘现状（file://，沿用上面的目录句柄桩）
+  log('--- edit vs disk')
+  writeFileSync(join(site, 'zz-live.md'), 'v1\n')
+  await clickLabel('[data-tool=refresh]'); await hasFile('zz-live.md')
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-live.md"]')
+  await cdp.waitFor('document.title === "zz-live.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("v1")', 10000)
+  writeFileSync(join(site, 'zz-live.md'), 'v2 heading\n')
+  await cdp.waitFor('(document.querySelector(".mdn-doc")?.textContent || "").includes("v2 heading")', 10000) // 自动刷新把磁盘上的新文本画出来
+  await edit()
+  const liveText = await cdp.evaluate(`${editor}.value`)
+  check('自动刷新后点编辑：编辑器是磁盘上的新文本', liveText === 'v2 heading\n', JSON.stringify(liveText))
+  await clickLabel('.mdn-mode[data-mode="cancel"]'); await cdp.waitFor(`!${editor}`, 8000)
+
   // 13. 右键菜单 / ⋯（同 pi-web 文件树）：复制绝对路径、重命名（可撤销）、在子文件夹新建、删除（菜单内确认）；眼睛显示隐藏项并变淡
   log('--- tree menu')
   await cdp.evaluateInIsolated(extId, `(() => { const h = globalThis.__mdnFakeHandle; const st = globalThis.__mdnEditStub
@@ -585,6 +600,7 @@ try {
   fail++
   console.log('FAIL exception:', e.stack || e)
 } finally {
+  for (const f of zzFiles) rmSync(f, { force: true })
   cdp?.close()
   await page.close()
   server.close()
