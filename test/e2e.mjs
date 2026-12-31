@@ -5,11 +5,12 @@ import { join, resolve, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { launch, connect, sleep } from './cdp.mjs'
 import { encodeEditedText, detectIndentUnit, editableText } from '../src/shared/text-edit.js'
+import { gbkBytes, utf16Bytes } from '../tests/bytes.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const ext = join(root, 'ext')
 const site = join(root, 'test/fixtures/site')
-const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
+const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
 for (const f of zzFiles) rmSync(f, { force: true })
 const log = (...a) => console.log('[e2e]', ...a)
 let pass = 0, fail = 0
@@ -692,6 +693,67 @@ try {
   const restored = 'document.querySelectorAll(".mdn-node.is-dir.is-open").length === 1 && document.querySelector(".mdn-node.is-current .mdn-label")?.textContent === "b.md" && document.title === "b.md" && document.querySelector(".mdn-tb-path")?.textContent === "目录 空格/b.md" && document.querySelector(".mdn-root-input")?.value === ' + JSON.stringify(namesRoot)
   check('file:// 特殊文件名 F5：仍是同一文件，根为地址栏文件所在目录，收起的目录重新展开到它', await cdp.waitFor(restored, 10000), await state())
   check('file:// 特殊文件名：全程留在 MD Nav，没有跳到「找不到文件」页', await cdp.evaluate(`!!document.getElementById("mdn") && location.href.split("#")[0] === ${JSON.stringify(namesPage)}`), await cdp.evaluate('location.href'))
+  // 14b. 文本编码（#11）：记事本存的 GBK（「ANSI」）与 UTF-16（「Unicode」）文件读得出来；带 BOM 的 UTF-8、没有 NUL 的二进制表现不变。
+  // 读文件的有三处：file:// 页面（.md/.txt 渲染，.log 先过 looksBinary 再进源码视图）、查看器的拖放、弹窗的「打开本地文件」
+  log('--- text encoding')
+  const ENC_MD = '# 项目说明\n\n这是一个用记事本保存的中文文档。\n'
+  const encFiles = {
+    'zz-gbk.md': gbkBytes(ENC_MD),
+    'zz-utf16.txt': utf16Bytes(ENC_MD),
+    'zz-bom.md': Uint8Array.from([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(ENC_MD)]),
+    'zz-gbk.log': gbkBytes('2026-12-31 连接数据库成功\n'),
+    'zz-nodata.log': Uint8Array.from({ length: 4096 }, (_, i) => (((i * 37 + 11) % 128) << 1) | 1), // 全是奇数字节：没有 NUL 的二进制
+  }
+  const esc = (s) => JSON.stringify(s).replace(/\ufeff/g, '\\ufeff').replace(/\ufffd/g, '\\ufffd')
+  const DOC = "document.querySelector('.mdn-doc')"
+  // 标题渲染出来、正文在、没有解不了的字符（U+FFFD）
+  const readable = () => cdp.waitFor(`(${DOC}?.querySelector('h1')?.textContent || '').endsWith('项目说明') && (${DOC}?.textContent || '').includes('这是一个用记事本保存的中文文档。') && !${DOC}?.textContent.includes('\\ufffd')`, 15000)
+  const shown = async () => `text=${esc((await text('.mdn-doc')).slice(0, 36))}`
+  // 编辑键起初是隐藏的，可编辑性定下来才显示：等它显示再读状态
+  const EDIT = 'document.querySelector("[data-act=edit]")'
+  const editShown = (disabled) => cdp.waitFor(`!${EDIT}.hidden && ${EDIT}.disabled === ${disabled}`, 10000)
+  const notEditable = async () => (await editShown(true)) && /不是 UTF-8/.test(await cdp.evaluate(`${EDIT}.title`))
+  const fileExpr = (name) => `new File([Uint8Array.from(${JSON.stringify([...encFiles[name]])})], ${JSON.stringify(name)})`
+  for (const [name, bytes] of Object.entries(encFiles)) writeFileSync(join(site, name), bytes)
+  try {
+    await go(siteUrl + 'zz-gbk.md')
+    check('GBK 文件（记事本的「ANSI」）打开：标题与正文可读', await readable(), await shown())
+    check('GBK 文件仍不能就地编辑（保存会把它改写成 UTF-8）', await notEditable(), await cdp.evaluate(`${EDIT}.title`))
+    await go(siteUrl + 'zz-utf16.txt')
+    check('UTF-16 文件（记事本的「Unicode」）打开：标题与正文可读', await readable(), await shown())
+    await go(siteUrl + 'zz-bom.md')
+    // BOM 若留在文本里，第一行的 # 就不在行首，不成其为标题：标题渲染出来即 BOM 没有显示
+    check('带 BOM 的 UTF-8 照常可读：BOM 不显示，可以编辑', (await readable()) && (await editShown(false)), await shown())
+    // 从目录树页内打开（「眼睛」开着才列 .log）
+    await open(siteUrl + 'a.md')
+    await clickLabel('[data-tool=allfiles]')
+    await cdp.waitFor('document.querySelector("[data-tool=allfiles]").classList.contains("is-on")', 10000)
+    await clickLabel('[data-tool=refresh]'); await hasFile('zz-gbk.log')
+    await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-gbk.log"]')
+    check('GBK 的 .log：源码视图可读，不再提示「二进制文件」', await cdp.waitFor('!!document.querySelector(".mdn-src") && (document.querySelector(".mdn-src").textContent || "").includes("连接数据库成功")', 15000) && (await count('.mdn-notice')) === 0, `notice=${esc(await text('.mdn-notice'))}`)
+    await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-nodata.log"]')
+    check('没有 NUL 的二进制文件：仍提示「二进制文件」', await cdp.waitFor('/二进制文件/.test(document.querySelector(".mdn-notice")?.textContent || "")', 15000), esc(await text('.mdn-notice')))
+    for (const name of ['zz-gbk.md', 'zz-utf16.txt']) {
+      await cdp.navigate(`chrome-extension://${extId}/viewer/viewer.html`)
+      await cdp.waitFor('!!document.querySelector(".mdn-drop-hint")', 10000)
+      await cdp.evaluate(`(() => { const dt = new DataTransfer(); dt.items.add(${fileExpr(name)}); document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+      check(`拖到查看器的 ${name}：可读`, await readable(), await shown())
+    }
+    // 弹窗的「打开本地文件」把文本存进 storage 再开查看器页：截下要开的地址，用当前标签页打开
+    for (const name of ['zz-gbk.md', 'zz-utf16.txt']) {
+      await cdp.navigate(`chrome-extension://${extId}/popup/popup.html`)
+      await cdp.waitFor('!!document.querySelector(".mdn-set-actions input[type=file]")', 10000)
+      await cdp.evaluate(`(() => { chrome.tabs.create = (o) => { window.__mdnOpened = o.url }; const input = document.querySelector('.mdn-set-actions input[type=file]'); const dt = new DataTransfer(); dt.items.add(${fileExpr(name)}); input.files = dt.files; input.dispatchEvent(new Event('change')) })()`)
+      await cdp.waitFor('typeof window.__mdnOpened === "string"', 10000)
+      await cdp.navigate(await cdp.evaluate('window.__mdnOpened'))
+      check(`弹窗「打开本地文件」选 ${name}：可读`, await readable(), await shown())
+    }
+  } finally {
+    for (const name of Object.keys(encFiles)) rmSync(join(site, name), { force: true })
+    await open(siteUrl + 'a.md') // 回到测试站点；「眼睛」关回去，后面的用例按它关着来写
+    if (await cdp.evaluate('document.querySelector("[data-tool=allfiles]").classList.contains("is-on")')) await clickLabel('[data-tool=allfiles]')
+  }
+
   // 15. 关闭「txt 按 Markdown 渲染」：页内打开的 txt 显示源码（这个设置变化会让页面整页重载，所以放在最后）
   log('--- renderTxt off')
   const setRenderTxt = (on) => cdp.evaluateInIsolated(extId, `(async () => { const s = (await chrome.storage.sync.get('settings')).settings || {}; await chrome.storage.sync.set({ settings: { ...s, renderTxt: ${on} } }); return 'ok' })()`)

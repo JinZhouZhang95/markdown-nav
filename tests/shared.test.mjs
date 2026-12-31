@@ -5,6 +5,8 @@ import { parseListing, parseChromiumListing, parseAnchorListing } from '../src/s
 import { neutralize } from '../src/shared/neutralize.js'
 import { buildToc } from '../src/shared/toc.js'
 import { dirname, parentDir, fileName, joinUrl, isMdUrl, toDirUrl, routeHash, parseHash, fileKind, extOf, looksBinary, relPath } from '../src/shared/util.js'
+import { decodeText } from '../src/shared/decode.js'
+import { gbkBytes, utf16Bytes } from './bytes.mjs'
 
 test('frontmatter: yaml 顶层键、行内数组、布尔', () => {
   const r = parseFrontmatter('---\ntitle: 测试文档\ntags: [a, "b c"]\ndraft: false\nnum: 3\n---\n# Body\n')
@@ -156,6 +158,45 @@ test('looksBinary: NUL 或大量无法解码的字符', () => {
   assert.equal(looksBinary('abc\u0000def'), true)
   assert.equal(looksBinary('ab'.repeat(100) + '\ufffd'.repeat(50)), true)
   assert.equal(looksBinary('中文文本'.repeat(100) + '\ufffd'), false)
+})
+
+const ENC_TEXT = '# 项目说明\n\n这是一个用记事本保存的中文文档。\n'
+const utf8Bytes = (text) => new TextEncoder().encode(text)
+// 原来的解码：一律 UTF-8，解不了的字符换成 U+FFFD（Response.text() 与 Blob.text() 的结果）
+const oldDecode = (bytes) => new TextDecoder().decode(bytes)
+
+test('decodeText: GBK 与带 BOM 的 UTF-16 按原编码解码', () => {
+  assert.equal(decodeText(gbkBytes(ENC_TEXT)), ENC_TEXT) // 记事本的「ANSI」
+  // GBK 码表：项 CFEE、目 C4BF、说 CBB5、明 C3F7（不经过 gbkBytes，免得夹具自己给自己作证）
+  assert.equal(decodeText(Uint8Array.of(0xcf, 0xee, 0xc4, 0xbf, 0xcb, 0xb5, 0xc3, 0xf7)), '项目说明')
+  assert.equal(decodeText(utf16Bytes(ENC_TEXT)), ENC_TEXT) // 记事本的「Unicode」
+  assert.equal(decodeText(utf16Bytes(ENC_TEXT, true)), ENC_TEXT) // 「Unicode big endian」
+})
+
+test('decodeText: UTF-8（带或不带 BOM）、空文件与原来一致', () => {
+  assert.equal(decodeText(utf8Bytes(ENC_TEXT)), ENC_TEXT)
+  assert.equal(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, ...utf8Bytes(ENC_TEXT)])), ENC_TEXT) // BOM 不显示
+  assert.equal(decodeText(utf8Bytes('# a\r\nb\r\n😀')), '# a\r\nb\r\n😀') // 换行与 4 字节字符原样
+  assert.equal(decodeText(new Uint8Array()), '')
+})
+
+test('decodeText: 读取上限把多字节字符截断在中间时，前面的部分照常可读', () => {
+  assert.equal(decodeText(Uint8Array.of(0x23, 0x20, 0xe4, 0xb8)), '# \ufffd') // 「中」少了最后一个字节
+  assert.equal(decodeText(gbkBytes('# 项目说明').slice(0, -1)), '# 项目说\ufffd') // 「明」少了后半个字节
+})
+
+test('decodeText: 既不是 UTF-8 也不是 GBK 的字节照旧按 UTF-8 解码，二进制仍判为二进制', () => {
+  assert.equal(decodeText(Uint8Array.of(0x43, 0x61, 0x66, 0xe9, 0x0a)), 'Caf\ufffd\n') // Latin-1 的「Café」
+  const noNul = Uint8Array.from({ length: 4096 }, (_, i) => (((i * 37 + 11) % 128) << 1) | 1) // 全是奇数字节：没有 NUL 的二进制，只能靠解不了的字符判出来
+  const withNul = Uint8Array.from({ length: 4096 }, (_, i) => i & 0xff)
+  const noBomUtf16 = Uint8Array.of(0x23, 0x00, 0x20, 0x00, 0x3d, 0x2d)
+  for (const bytes of [noNul, withNul, noBomUtf16]) {
+    assert.equal(decodeText(bytes), oldDecode(bytes))
+    assert.equal(looksBinary(decodeText(bytes)), true)
+  }
+  // 对照：GBK 与 UTF-16 文本不再被判成二进制
+  assert.equal(looksBinary(decodeText(gbkBytes(ENC_TEXT))), false)
+  assert.equal(looksBinary(decodeText(utf16Bytes(ENC_TEXT))), false)
 })
 
 test('relPath: 相对根目录；根外给完整路径', () => {
