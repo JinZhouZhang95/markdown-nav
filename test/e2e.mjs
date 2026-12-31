@@ -1,6 +1,6 @@
 // 端到端：启动 headless Edge 加载 ext/，用本地 HTTP 站点（text/plain + Chromium 风格目录列表）验证渲染、侧栏、页内切换、搜索、目录页；再做 file:// 验证
 import { createServer } from 'node:http'
-import { readFileSync, statSync, readdirSync, existsSync, writeFileSync, rmSync } from 'node:fs'
+import { readFileSync, statSync, readdirSync, existsSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { launch, connect, openWS, sleep } from './cdp.mjs'
@@ -10,7 +10,7 @@ import { gbkBytes, utf16Bytes } from '../tests/bytes.mjs'
 const root = resolve(import.meta.dirname, '..')
 const ext = join(root, 'ext')
 const site = join(root, 'test/fixtures/site')
-const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log', 'zz-pipes.txt'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
+const zzFiles = ['zz-live.md', 'zz-empty.md', 'zz-big.log', 'zz-gbk.md', 'zz-utf16.txt', 'zz-bom.md', 'zz-gbk.log', 'zz-nodata.log', 'zz-pipes.txt', 'zz-rename.md', 'zz-renamed.md', 'zz-renamed-2.md'].map((f) => join(site, f)) // 运行时生成的测试文件：开跑前清掉上次中断留下的，结束时删除
 for (const f of zzFiles) rmSync(f, { force: true })
 const log = (...a) => console.log('[e2e]', ...a)
 let pass = 0, fail = 0
@@ -758,11 +758,11 @@ try {
   // 13. 右键菜单 / ⋯（同 pi-web 文件树）：复制绝对路径、重命名（可撤销）、在子文件夹新建、删除（菜单内确认）；眼睛显示隐藏项并变淡
   log('--- tree menu')
   await cdp.evaluateInIsolated(extId, `(() => { const h = globalThis.__mdnFakeHandle; const st = globalThis.__mdnEditStub
-    st.moved = []; st.removed = []
+    st.moved = []; st.removed = []; st.written = []
     const mk = (path, isDir) => ({ name: path.split('/').pop(), kind: isDir ? 'directory' : 'file', queryPermission: async () => 'granted', requestPermission: async () => 'granted',
       move: async (n) => { st.moved.push(path + ' -> ' + n) },
       ...(isDir ? { getFileHandle: async (f) => mk(path + '/' + f, false), getDirectoryHandle: async (d, o) => { if (o && o.create) h.made.push(path + '/' + d); return mk(path + '/' + d, true) }, removeEntry: async (n) => { st.removed.push(path + '/' + n) } }
-                   : { getFile: async () => new File([st.bytes], path.split('/').pop()), createWritable: async () => { throw new Error('not needed') } }) })
+                   : { getFile: async () => new File([st.bytes], path.split('/').pop()), createWritable: async () => { let buf = ''; return { write: async (d) => { buf += typeof d === 'string' ? d : new TextDecoder('utf-8', { ignoreBOM: true }).decode(d) }, close: async () => { st.written.push(path + ': ' + buf) }, abort: async () => {} } } }) })
     const rootMk = mk('site', true)
     h.move = rootMk.move; h.getFileHandle = rootMk.getFileHandle; h.getDirectoryHandle = rootMk.getDirectoryHandle; h.removeEntry = rootMk.removeEntry
     return 'ok' })()`)
@@ -788,6 +788,35 @@ try {
   check('回车后改名（桩记录 move），状态行提示并给「撤销」', await cdp.waitFor('document.querySelector(".mdn-rename") === null && !!document.querySelector(".mdn-status-undo")', 8000) && /已重命名为 renamed\.txt/.test(await text('.mdn-tree-status')) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt']))
   await clickLabel('.mdn-status-undo')
   check('撤销：改回原名', await cdp.waitFor('!document.querySelector(".mdn-status-undo")', 8000) && JSON.stringify(await cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.moved')) === JSON.stringify(['site/notes.txt -> renamed.txt', 'site/renamed.txt -> notes.txt']))
+  // 重命名正在编辑的文件（#9）：改名后继续输入再按 Ctrl+S，改名后输入的内容也要写进改名后的文件；改名时编辑稿没有改动的情况一样
+  const renameEntry = async (from, to) => { // 桩只记录 move，目录树与保存后的重绘读的是磁盘，所以磁盘上也先改名；改名完成（状态行提示）返回 true
+    renameSync(join(site, from), join(site, to))
+    await contextMenu(from); await clickLabel('.mdn-menu-item[data-id="rename"]')
+    await cdp.waitFor('!!document.querySelector(".mdn-rename")', 5000)
+    return cdp.waitFor(`(() => { const i = document.querySelector(".mdn-rename"); if (i) { i.value = ${JSON.stringify(to)}; i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return false } return /已重命名为|失败/.test(document.querySelector(".mdn-tree-status")?.textContent || "") })()`, 20000)
+  }
+  // 输入与 Ctrl+S 用轮询条件发出并确认生效：改名后的单次求值可能落空，落空了下一轮补发
+  const typeInEditor = (extra) => cdp.waitFor(`(() => { const ta = ${editor}; if (!ta || ta.value.endsWith(${JSON.stringify(extra)})) return !!ta; ta.value += ${JSON.stringify(extra)}; ta.dispatchEvent(new Event("input", { bubbles: true })); return false })()`, 8000)
+  const saveInEditor = () => cdp.waitFor(`(() => { const ta = ${editor}; if (!ta) return true; ta.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true })); return false })()`, 15000)
+  const lastWrite = () => cdp.evaluateInIsolated(extId, 'globalThis.__mdnEditStub.written.slice(-1)[0] || ""')
+  const writeInfo = (w) => { const i = w.indexOf(': '); return i < 0 ? JSON.stringify(w) : `${w.slice(0, i)} 改名前输入=${w.includes('TYPED-BEFORE-RENAME')} 改名后输入=${w.includes('TYPED-AFTER-RENAME')} 改名后才输入=${w.includes('CLEAN-THEN-TYPED')}` }
+  writeFileSync(join(site, 'zz-rename.md'), aMd) // 与 a.md 同内容：桩里的字节与磁盘一致，保存时的哈希比对才过得了
+  await clickLabel('[data-tool=refresh]'); await hasFile('zz-rename.md')
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-rename.md"]')
+  await cdp.waitFor('document.title === "zz-rename.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("标题一")', 15000)
+  await edit()
+  const typed1 = (await typeInEditor('TYPED-BEFORE-RENAME\n')) && (await renameEntry('zz-rename.md', 'zz-renamed.md')) && (await typeInEditor('TYPED-AFTER-RENAME\n'))
+  const saved1 = await saveInEditor()
+  const write1 = await lastWrite()
+  check('编辑中重命名当前文件，继续输入后 Ctrl+S：改名前后输入的内容都写进改名后的文件', typed1 && saved1 && /^site\/zz-renamed\.md: /.test(write1) && /TYPED-BEFORE-RENAME/.test(write1) && /TYPED-AFTER-RENAME/.test(write1), `typed=${typed1} 写入=${writeInfo(write1)} 编辑器已关闭=${saved1}`)
+  // 改名时编辑稿没有改动：之后输入的内容同样要保存，不能当作「没有改动」直接结束编辑
+  await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/zz-renamed.md"]')
+  await cdp.waitFor('document.title === "zz-renamed.md" && (document.querySelector(".mdn-doc")?.textContent || "").includes("标题一")', 15000)
+  await edit()
+  const typed2 = (await renameEntry('zz-renamed.md', 'zz-renamed-2.md')) && (await typeInEditor('CLEAN-THEN-TYPED\n'))
+  const saved2 = await saveInEditor()
+  const write2 = await lastWrite()
+  check('改名时编辑稿没有改动，之后输入再 Ctrl+S：同样写盘', typed2 && saved2 && /^site\/zz-renamed-2\.md: /.test(write2) && /CLEAN-THEN-TYPED/.test(write2), `typed=${typed2} 写入=${writeInfo(write2)} 编辑器已关闭=${saved2}`)
   await clickLabel('.mdn-tree .mdn-node.is-file .mdn-label[href$="/b.md"]'); await cdp.waitFor('document.title === "b.md"', 10000) // 删除的是正在编辑的文件：先页内打开它
   await edit('改动\n')
   await contextMenu('b.md'); await clickLabel('.mdn-menu-item[data-id="delete"]')
