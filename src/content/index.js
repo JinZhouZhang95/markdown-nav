@@ -131,7 +131,7 @@ async function boot() {
     if (url !== currentUrl) return // 读取期间已切到别的文件
     if (!r.ok) return navigateTo(url)
     page = { url, kind: fileKind(url), mode: 'render', ...editInfo(r) }
-    await view.render(r.text, { keepScroll, title: fileName(url) || url, baseUrl: url })
+    await view.render(r.text, { keepScroll, title: fileName(url) || url, baseUrl: url, truncated: r.truncated })
     view.setEditable(editability())
     await resumeEditing()
   }
@@ -150,7 +150,7 @@ async function boot() {
     if (!r.ok) return navigateTo(url)
     if (looksBinary(r.text)) return view.showNotice(t('ui_binary_no_preview'), { url, href: url, label: t('ui_open'), meta: `binary · ${formatSize(r.size)}${r.truncated ? '+' : ''}`, title: fileName(url) })
     Object.assign(page, editInfo(r))
-    view.showSource(r.text, { url, lang: extOf(url), modes: k === 'html' ? ['preview', 'source'] : null, mode: 'source', title: fileName(url) })
+    view.showSource(r.text, { url, lang: extOf(url), modes: k === 'html' ? ['preview', 'source'] : null, mode: 'source', title: fileName(url), truncated: r.truncated })
     view.setEditable(editability())
     await resumeEditing()
   }
@@ -319,6 +319,7 @@ async function boot() {
     page = { url: target, kind: 'folder', mode: '' }
     shown = 'folder'
     view.endEdit() // 删除的可能是正在编辑的文件：目录页不能带着编辑状态
+    view.setReadNotice('')
     view.setEditable(null)
     view.doc.replaceChildren(Object.assign(document.createElement('p'), { className: 'mdn-tree-empty', textContent: t('ui_loading') }))
     const r = await bgList(target)

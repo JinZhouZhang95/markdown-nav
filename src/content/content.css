@@ -80,8 +80,8 @@ body.mdn-body { white-space: normal; }
 /* 编辑中（同 pi-web）：标题栏换成「取消 | 保存」，有未保存改动时保存高亮；下方提示条说明磁盘文件已修改或保存失败 */
 .mdn-mode.is-accent { background: var(--accent); color: #fff; }
 .mdn-mode:disabled { opacity: .55; cursor: not-allowed; background: transparent; color: var(--muted); }
-.mdn-editor-notice { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--side-bg); color: var(--alert-warning); font-size: 12px; }
-.mdn-editor-notice[hidden] { display: none; }
+.mdn-editor-notice, .mdn-read-notice { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--side-bg); color: var(--alert-warning); font-size: 12px; }
+.mdn-editor-notice[hidden], .mdn-read-notice[hidden] { display: none; }
 .mdn-editor-notice .mdn-modes { margin-left: auto; }
 .mdn-editor-notice .mdn-mode { background: transparent; color: var(--muted); }
 

@@ -47,9 +47,10 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
         </div>
       </header>
       <div class="mdn-editor-notice" role="status" hidden></div>
+      <div class="mdn-read-notice" role="status" hidden></div>
       <main class="mdn-main"><article class="mdn-doc"></article></main>
     </div>`)
-  const main = el.querySelector('.mdn-main'), doc = el.querySelector('.mdn-doc'), modesEl = el.querySelector('.mdn-modes'), noticeEl = el.querySelector('.mdn-editor-notice')
+  const main = el.querySelector('.mdn-main'), doc = el.querySelector('.mdn-doc'), modesEl = el.querySelector('.mdn-modes'), noticeEl = el.querySelector('.mdn-editor-notice'), readNoticeEl = el.querySelector('.mdn-read-notice')
   const pathEl = el.querySelector('.mdn-tb-path'), metaEl = el.querySelector('.mdn-tb-meta'), liveEl = el.querySelector('.mdn-live')
   const btn = (act) => el.querySelector(`[data-act=${act}]`)
   const label = (act, key) => { btn(act).title = t(key); btn(act).setAttribute('aria-label', t(key)) }
@@ -125,6 +126,9 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     Object.assign(editState, patch)
     if (editor) { renderEditModes(); renderNotice() }
   }
+
+  // 正文上方的提示行：文件超过读取上限被截断时，说明只显示了前一部分
+  const readNotice = (text) => { readNoticeEl.hidden = !text; readNoticeEl.textContent = text }
 
   // ---------- 设置应用 ----------
   function applySettings(s) {
@@ -258,7 +262,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
       }
     }
   }
-  async function render(text, { keepScroll = false, title = '', baseUrl = '' } = {}) {
+  async function render(text, { keepScroll = false, title = '', baseUrl = '', truncated = false } = {}) {
     endEdit()
     const base = baseUrl || lastBase
     lastBase = base
@@ -283,6 +287,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     document.title = lastMeta?.title || title || defaultTitle(location.href)
     setTitle({ url: base || title, meta: `${/\.txt$/i.test(base) ? 'text' : 'markdown'} · ${linesOf(source)} ${t('ui_lines')} · ${sizeOf(source)}`, modes: ['render', 'source'], mode: settings.raw ? 'source' : 'render' })
     if (keepScroll) main.scrollTop = y
+    readNotice(truncated ? t('ui_truncated') : '')
     handleHash()
   }
   // 标题列表：从 DOM 重新收集（渲染后 id 已确定）
@@ -320,14 +325,15 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
 
   // ---------- 其他类型的页内展示（同 pi-web 的文件查看器） ----------
   // 每种展示完成后统一：标题、清空大纲、写标题栏
-  function finishPage({ url, meta, modes = null, mode = '', title = '' }) {
+  function finishPage({ url, meta, modes = null, mode = '', title = '', truncated = false }) {
     endEdit()
     document.title = title || defaultTitle(url)
     sidebar?.setHeadings([], doc, main)
     setTitle({ url, meta, modes, mode })
+    readNotice(truncated ? t('ui_truncated') : '')
   }
   // 源码：highlight.js 高亮；lang 为扩展名（未注册则自动识别，过大的文件不高亮）
-  function showSource(text, { url, lang = '', modes = null, mode = 'source', title = '' } = {}) {
+  function showSource(text, { url, lang = '', modes = null, mode = 'source', title = '', truncated = false } = {}) {
     source = text
     const pre = document.createElement('pre')
     pre.className = 'mdn-src'
@@ -337,7 +343,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
     pre.append(code)
     doc.replaceChildren(pre)
     postprocess()
-    finishPage({ url, meta: `${langName(lang)} · ${linesOf(text)} ${t('ui_lines')} · ${sizeOf(text)}`, modes, mode, title })
+    finishPage({ url, meta: `${langName(lang)} · ${linesOf(text)} ${t('ui_lines')} · ${sizeOf(text)}`, modes, mode, title, truncated })
   }
   // 框架：PDF 用浏览器阅读器（不加沙箱）；HTML 预览加沙箱
   function showFrame(url, { sandbox = false, meta = '', modes = null, mode = '', title = '' } = {}) {
@@ -431,7 +437,7 @@ export function createDocView({ renderer, loadMermaid, sidebar = null, onEdit = 
 
   return {
     el, main, doc, applySettings, render, highlightTerm, setTitle, refreshTitle, showSource, showFrame, showMedia, showHtml, showNotice, scrollToHeading,
-    setEditable, showEditor, endEdit, setEditState, isEditing: () => !!editor,
+    setEditable, showEditor, endEdit, setEditState, setReadNotice: readNotice, isEditing: () => !!editor,
     getSource: () => source, rerender: (opts) => render(source, opts),
     getSettings: () => settings, refreshTheme: () => { if (mermaidReady) mermaidReady.then(() => globalThis.mermaid?.initialize({ startOnLoad: false, securityLevel: 'strict', theme: isDark(settings.theme) ? 'dark' : 'default' })) },
   }
