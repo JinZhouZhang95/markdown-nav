@@ -266,7 +266,7 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     submitNewFolder(dirUrl, name)
   }
   async function submitNewFolder(dirUrl, name) {
-    // 文件系统不分大小写，创建接口遇到同名不报错也不新建：先拦下并提示（同 pi-web）
+    // 文件系统不分大小写，创建接口遇到同名不报错也不新建：先拦下并提示
     if (state.children.get(dirUrl)?.some((e) => e.name.toLowerCase() === name.toLowerCase())) return showStatus(t('ui_new_folder_exists'))
     showStatus('')
     try { await createFolder(state.root, dirUrl, name) } catch (e) { return showStatus(`${t('ui_new_folder_failed')}：${errMsg(e)}`) }

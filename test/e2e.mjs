@@ -447,7 +447,7 @@ try {
   const focused = await cdp.waitFor('!!document.querySelector(".mdn-newfolder-input") && document.activeElement === document.querySelector(".mdn-newfolder-input")', 8000)
   const afterKey = await cdp.evaluate('({ folder: !document.querySelector("[data-panel=folder]").hidden, searchClosed: document.querySelector(".mdn-search-row").hidden, query: document.querySelector(".mdn-search").value })')
   check('大纲页且搜索有结果时点新建文件夹键：搜索清空收起，回到文件夹面板，输入框聚焦', onOutline && hasResults && focused && afterKey.folder && afterKey.searchClosed && afterKey.query === '', JSON.stringify({ onOutline, hasResults, focused, ...afterKey }))
-  // 同名已存在：文件系统不分大小写，创建接口遇到同名不报错也不新建，须先拦下并提示（同 pi-web）
+  // 同名已存在：文件系统不分大小写，创建接口遇到同名不报错也不新建，须先拦下并提示
   const madeJson = () => cdp.evaluateInIsolated(extId, 'JSON.stringify(globalThis.__mdnFakeHandle.made)')
   const made0 = await madeJson()
   const refused = async (name) => {
