@@ -63,7 +63,7 @@
    产物在 `ext/`。本机若设置了 `NODE_ENV=production`，请改用 `npm install --include=dev`。
 
 2. 打开 `edge://extensions`（Chrome 为 `chrome://extensions`），开启「开发人员模式」，点「加载解压缩的扩展」，选择 `ext` 目录。
-3. 在该扩展的「详细信息」里打开「允许访问文件 URL」。读取本地目录需要这一项，没打开时侧栏会提示。
+3. 在该扩展的「详细信息」里打开「允许访问文件 URL」。读取本地目录需要这一项。
 4. 在地址栏打开任意本地 `.md` 文件。
 
 扩展没有上架商店。源码更新后重新 `npm run build`，再到扩展页点「重新加载」。

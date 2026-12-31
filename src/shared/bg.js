@@ -34,11 +34,13 @@ function listViaFrame(url) {
       document.body.append(w.frame)
     }
     waiting.set(url, w)
-    // 帧加载完仍没收到目录页（不存在/无权限）：快速失败，不等总超时
-    w.frame.addEventListener('load', () => setTimeout(() => {
+    // 帧加载完仍没收到目录页（不存在/无权限）：快速失败，不等总超时。
+    // 目录页由后台转交，后台可能已停（当前文件不是 Markdown 时 30 秒没有消息就自行停止），要等它启动：
+    // 这 800ms 从后台应答起算，否则冷启动慢时会把迟到的目录页当成失败
+    w.frame.addEventListener('load', () => bg({ type: 'ping' }).then(() => setTimeout(() => {
       const cur = waiting.get(url)
       if (cur?.resolves.includes(resolve)) settle({ ok: false, error: 'load failed' })
-    }, 800))
+    }, 800)))
     const settle = (res) => {
       const cur = waiting.get(url)
       if (!cur?.resolves.includes(resolve)) return

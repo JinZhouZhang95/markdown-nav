@@ -49,6 +49,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.tabs.sendMessage(tabId, { type: 'listing', url: msg.url, html: msg.html }, { frameId: 0 }).catch(() => {})
     return false
   }
+  if (msg.type === 'ping') { sendResponse({ ok: true }); return false } // 只为确认后台已在运行：目录帧 load 后的 800ms 从这次应答起算（shared/bg.js）
   if (['read', 'list', 'binary'].includes(msg.type) && typeof msg.url === 'string' && /^(file|https?):/i.test(msg.url)) {
     const cap = CAP[msg.type] || 0
     fetch(msg.url, { cache: 'no-store', signal: AbortSignal.timeout(10000) })

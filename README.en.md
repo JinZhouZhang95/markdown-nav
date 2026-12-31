@@ -63,7 +63,7 @@ Requires Node.js 22 or later.
    The extension is built into `ext/`. If `NODE_ENV=production` is set on your machine, use `npm install --include=dev` instead.
 
 2. Open `edge://extensions` (`chrome://extensions` on Chrome), enable **Developer mode**, click **Load unpacked** and select the `ext` folder.
-3. Open the extension's **Details** and turn on **Allow access to file URLs**. Reading local folders needs this; the sidebar tells you when it is missing.
+3. Open the extension's **Details** and turn on **Allow access to file URLs**. Reading local folders needs this.
 4. Open any local `.md` file from the address bar.
 
 The extension is not published to a store. After pulling source changes, run `npm run build` again and click **Reload** on the extensions page.

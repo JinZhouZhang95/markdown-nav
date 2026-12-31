@@ -53,7 +53,7 @@
   "ui_resize": { "message": "拖动调整宽度" },
   "ui_loading": { "message": "加载中…" },
   "ui_empty_dir": { "message": "（空）" },
-  "ui_list_failed": { "message": "读取目录失败：需要在扩展详情中开启“允许访问文件 URL”" },
+  "ui_list_failed": { "message": "读取目录失败" },
   "ui_no_outline": { "message": "（无标题）" },
   "ui_searching": { "message": "搜索中…", "description": "search in progress" },
   "ui_search_progress": { "message": "已找到 $COUNT$ 个文件，已扫描 $DONE$ / $TOTAL$", "placeholders": { "count": { "content": "$1" }, "done": { "content": "$2" }, "total": { "content": "$3" } } },
