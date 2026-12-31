@@ -183,7 +183,8 @@ export function createSidebar({ getSettings, current, root, store = null, openFi
     if (state.expanded.has(url)) state.expanded.delete(url)
     else {
       state.expanded.add(url)
-      if (!state.children.has(url)) { renderTree(); await load(url); return }
+      // 读失败的目录（记着 null）再展开时重新读取：失败不是目录的内容。先去掉 ✕，读取期间显示加载中
+      if (!state.children.get(url)) { state.children.delete(url); renderTree(); await load(url); return }
     }
     persist()
     renderTree()

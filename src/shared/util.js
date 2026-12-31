@@ -83,7 +83,7 @@ export function toDirUrl(input, base) {
     }
     if (/^[a-zA-Z]:[\\/]/.test(s) || /^\\\\/.test(s)) {
       const unc = /^\\\\/.test(s)
-      const parts = s.split(/[\\/]/).filter(Boolean).map((p, i) => (!unc && i === 0 && /^[a-zA-Z]:$/.test(p) ? p : encodeURIComponent(p))) // 盘符冒号不编码
+      const parts = s.split(/[\\/]/).filter(Boolean).map((p, i) => (!unc && i === 0 && /^[a-zA-Z]:$/.test(p) ? p.toUpperCase() : encodeURIComponent(p))) // 盘符冒号不编码；盘符统一成大写：Edge 打开 file:// 地址时把盘符规范成大写，目录页按帧地址回报，根目录要和它对得上
       return (unc ? 'file://' : 'file:///') + parts.join('/') + '/'
     }
     const u = new URL(s, base)
@@ -149,6 +149,11 @@ export function relPath(url, root) {
   if (!root || !url.startsWith(root)) return displayPath(url)
   const rel = decodeSafe(url.slice(root.length))
   return rel || decodeSafe(root.replace(/\/$/, '').split('/').pop() || '/')
+}
+
+// 目录 URL 是否在根目录下（本地目录用）：文件系统不区分大小写，地址栏里的路径与根目录输入框里的大小写可以不同，却是同一个目录
+export function inRoot(url, root) {
+  return url.toLowerCase().startsWith(root.toLowerCase())
 }
 
 // 目录 URL → 显示用路径：file:///E:/x/y/ → E:\x\y\，UNC → \\server\share\，其他原样

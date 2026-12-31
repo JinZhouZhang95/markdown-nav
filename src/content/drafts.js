@@ -15,9 +15,8 @@ export function startDraft(url, { text, base, returnMode }) {
 }
 export const endDraft = (url) => drafts.delete(url)
 
-// 输入时直接改文本（不产生通知）；仅在页面内有效
-export function setDraftText(url, text) {
-  const d = drafts.get(url)
+// 输入时直接改文本（不产生通知）；仅在页面内有效。认编辑稿对象而不认地址：重命名后编辑稿换了地址，对象不变
+export function setDraftText(d, text) {
   if (d && d.text !== text) d.text = text
 }
 

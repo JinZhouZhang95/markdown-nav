@@ -2,6 +2,7 @@
 // 读取上限：文本 2 MB、二进制（DOCX 预览）10 MB，超出的部分不读；文本响应带 size（实际读取字节数）、truncated、
 // sha256（编辑保存时比对磁盘是否变过）与 editBlock（能否就地编辑：encoding | lineEndings | size）
 import { sha256Hex, textEditBlock } from '../shared/text-edit.js'
+import { decodeText } from '../shared/decode.js'
 const CAP = { read: 2e6, binary: 10e6 }
 async function readCap(body, cap) {
   const reader = body.getReader()
@@ -48,6 +49,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.tabs.sendMessage(tabId, { type: 'listing', url: msg.url, html: msg.html }, { frameId: 0 }).catch(() => {})
     return false
   }
+  if (msg.type === 'ping') { sendResponse({ ok: true }); return false } // 只为确认后台已在运行：目录帧 load 后的 800ms 从这次应答起算（shared/bg.js）
   if (['read', 'list', 'binary'].includes(msg.type) && typeof msg.url === 'string' && /^(file|https?):/i.test(msg.url)) {
     const cap = CAP[msg.type] || 0
     fetch(msg.url, { cache: 'no-store', signal: AbortSignal.timeout(10000) })
@@ -56,7 +58,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const bytes = await readCap(r.body, cap)
         const truncated = !!cap && bytes.length >= cap
         if (msg.type === 'binary') return sendResponse({ ok: true, b64: toBase64(bytes), size: bytes.length, truncated })
-        const text = await new Response(bytes, { headers: { 'content-type': r.headers.get('content-type') || 'text/plain; charset=utf-8' } }).text()
+        const text = decodeText(bytes)
         const edit = msg.type === 'read' ? { sha256: await sha256Hex(bytes), editBlock: truncated ? 'size' : textEditBlock(bytes) } : {}
         sendResponse({ ok: true, text, html: text, size: bytes.length, truncated, ...edit })
       })

@@ -1,6 +1,7 @@
 // 本地目录写入（新建文件夹、编辑后保存）。扩展没有磁盘写权限，只能走 File System Access API：
 // 由用户在浏览器对话框里选中根目录授权一次；句柄存 IndexedDB，下次 queryPermission 仍为 granted 就不用再弹
 import { sha256Hex, encodeEditedText } from '../shared/text-edit.js'
+import { inRoot } from '../shared/util.js'
 const mem = new Map() // rootUrl -> { handle }，IndexedDB 不可用时只在内存里记
 let db = undefined
 // 打开 IndexedDB（file:// 页面上不保证可用：出错或 3 秒无响应都视为不可用）
@@ -34,6 +35,8 @@ async function idb(mode, fn) {
 // 仅本地目录（非盘符根）且浏览器支持选择目录
 const dirName = (url) => { try { return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() || '') } catch { return '' } }
 export const canCreateFolder = (rootUrl) => /^file:\/\/[^?#]*\/$/.test(rootUrl) && dirName(rootUrl) !== '' && typeof globalThis.showDirectoryPicker === 'function'
+// 文件系统不区分大小写（Windows、macOS）：根目录输入框里的目录名与句柄上的（磁盘上的）大小写可以不同，却是同一个目录
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase()
 
 // 取根目录句柄：已授权直接返回；pick=true 且未授权时弹对话框（必须在用户手势里调用）
 // 抛错：'unsupported' | 'mismatch'（选中的不是当前根目录）| 'denied' | 'aborted'
@@ -42,7 +45,7 @@ export async function rootHandle(rootUrl, { pick = false } = {}) {
   const name = dirName(rootUrl)
   const rec = mem.get(rootUrl) || (await idb('readonly', (s) => s.get(rootUrl)))
   let h = rec?.handle
-  if (h && h.name !== name) h = null
+  if (h && !sameName(h.name, name)) h = null
   if (h && (await h.queryPermission({ mode: 'readwrite' })) === 'granted') return h
   if (!pick) throw new Error('denied')
   if (h && (await h.requestPermission({ mode: 'readwrite' })) === 'granted') {
@@ -50,7 +53,7 @@ export async function rootHandle(rootUrl, { pick = false } = {}) {
     return h
   }
   try { h = await globalThis.showDirectoryPicker({ mode: 'readwrite' }) } catch (e) { throw new Error(e?.name === 'AbortError' ? 'aborted' : 'denied') }
-  if (h.name !== name) throw new Error('mismatch')
+  if (!sameName(h.name, name)) throw new Error('mismatch')
   if ((await h.queryPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('denied')
   mem.set(rootUrl, { handle: h })
   await idb('readwrite', (s) => s.put({ handle: h }, rootUrl))
@@ -69,7 +72,7 @@ export const validFolderName = (name) => name !== '' && name !== '.' && name !==
 
 // 根目录下某目录（rootUrl 或其子目录）的句柄
 export async function dirHandle(rootUrl, dirUrl, { pick = false } = {}) {
-  if (!dirUrl.startsWith(rootUrl)) throw new Error('outside') // 编辑期间根目录变了
+  if (!inRoot(dirUrl, rootUrl)) throw new Error('outside') // 编辑期间根目录变了
   const root = await rootHandle(rootUrl, { pick })
   let h = root
   for (const part of decodeURIComponent(dirUrl.slice(rootUrl.length)).split('/').filter(Boolean)) h = await h.getDirectoryHandle(part)
